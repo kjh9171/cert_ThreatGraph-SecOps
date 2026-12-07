@@ -537,5 +537,16 @@ ${capecCatalog}
     }
   });
 
+  // API 미매칭 경로 및 예외 처리
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: '존재하지 않는 API 경로입니다.' });
+  });
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('[ThreatGraph SecOps] unhandled error:', err);
+    if (res.headersSent) return;
+    res.status(500).json({ error: 'Internal Server Error' });
+  });
+
   return app;
 }
