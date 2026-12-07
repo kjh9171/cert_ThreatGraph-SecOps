@@ -179,7 +179,7 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 | 데이터 | 수량 | 설명 |
 | --- | --- | --- |
 | ATT&CK 전술 | 12 | Initial Access ~ Impact |
-| ATT&CK 기법 | 38 | 플랫폼, 한국어 설명, CAPEC 매핑 상태 포함 |
+| ATT&CK 기법 | 29 | 플랫폼, 한국어 설명, CAPEC 매핑 상태 포함 |
 | CAPEC 패턴 | 24 | 실행 약점, CWE 연결, 한국어 설명 |
 | CWE 약점 | 18 | OWASP 계열, 보완책, DevSecOps 게이트, 코드 수정 예시 |
 | CVE 레코드 | 8 | Log4Shell, XZ 백도어, Citrix Bleed 등 실제 사례 |
