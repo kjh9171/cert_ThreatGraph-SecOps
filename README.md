@@ -1,1 +1,399 @@
-# cert_ThreatGraph-SecOps
+# ThreatGraph SecOps
+
+> MITRE ATT&CK · CAPEC 온톨로지 기반 **End-to-End 위협 모델링, 킬체인 상관분석, DevSecOps 보안 관제 SaaS**
+
+웹 애플리케이션과 클라우드 인프라를 운영하는 팀을 위한 보안 관제 콘솔입니다.
+공격자의 **목표(ATT&CK)** 와 **구체적 약점(CAPEC → CWE → CVE)** 을 하나의 그래프 온톨로지로 연결하고,
+설계 단계의 위협 모델링부터 런타임 로그 수집·탐지·오탐 억제까지 한 화면에서 이어줍니다.
+
+---
+
+## 1. 기획 배경
+
+### 문제 정의
+
+| 현장의 문제 | 결과 |
+| --- | --- |
+| ATT&CK, CAPEC, CWE, CVE가 각각 다른 도구·스프레드시트에 흩어져 있음 | 위협-취약점-탐지 룰 간 추적 불가 |
+| WAF, NGFW/IPS, SIEM, NetFlow, Linux/Windows, K8s, DB 감사 로그가 서로 다른 포맷 | 정규화·상관분석에 많은 수작업 |
+| 단발성 스캔/차단 이벤트가 경보로 쏟아짐 | 알림 피로(Alert Fatigue) → 진짜 침해 놓침 |
+| 위협 모델링 결과가 CI/CD 게이트로 이어지지 않음 | 설계 단계 보안 통제가 문서로만 남음 |
+| MITRE 공식 ATT&CK ↔ CAPEC 매핑에 공백(클라우드 IAM, 방어 무력화 등) | 온톨로지 커버리지 구멍 |
+
+### 해결 방식
+
+- **단일 온톨로지 그래프**: ATT&CK Tactic/Technique ↔ CAPEC ↔ CWE ↔ CVE를 한 데이터 모델로 관리
+- **이기종 로그 정규화**: 포맷 파서(Syslog/CEF/JSON/CSV/Auto) + 소스 자동 추론 + Sigma 결정론 매칭 + LLM 시맨틱 분류
+- **킬체인 상관분석**: 공격 IP 기준으로 2개 이상 전술이 연쇄되면 하나의 인시던트로 승격, 단일 저신호 이벤트는 억제
+- **자산 중요도 가중 스코어링**: `기본 심각도 × 자산 중요도 가중치 × 탐지 빈도 계수`
+- **매핑 공백 LLM 보완**: 공식 매핑이 없는 기법은 의미 유사도 추론으로 CAPEC 후보와 신뢰도 제시
+- **DevSecOps 게이트 연계**: 위협별로 파이프라인 단계(Design/SAST/IaC/DAST)와 검증 룰(Semgrep, Kyverno, Checkov, Sigma) 제시
+
+### 타깃 사용자
+
+| 페르소나 | 사용 목적 |
+| --- | --- |
+| 스타트업 보안 담당자 / CISO | 서비스 위험도 파악, DevSecOps 통제 우선순위 결정 |
+| SOC 분석가 | 이기종 로그 트리아지, 킬체인 인시던트 확인, 오탐 억제 |
+| 백엔드 / 플랫폼 엔지니어 | 설계 단계 위협 모델링, CI/CD 보안 게이트 적용 |
+| 보안 컨설턴트 | 고객 아키텍처 위협 모델링 리포트 생성 |
+
+---
+
+## 2. 핵심 기능
+
+### ① ATT&CK 히트맵 (Navigator 매트릭스)
+- 전술(Tactic) 컬럼 × 기법(Technique) 카드 매트릭스, 탐지 이벤트 기반 히트 표시
+- 기법별 상세: 플랫폼, 한국어 설명, 연결된 CAPEC/CWE, 매핑 상태(공식/LLM 추론/미매핑)
+- 매핑 공백 기법은 원클릭 LLM 추론 보완
+
+### ② 로그 수집 설정
+- 수집기(Collector) 구성: 에이전트(Fluent Bit, Elastic Agent, Vector, Syslog-ng, NetFlow, Cloud API Puller), 프로토콜, 소스 경로, 포맷, 대상 자산
+- 장비군별 파이프라인: 단일 보안장비 / SIEM / 네트워크 장비 / 서버·클라우드 / 데이터베이스
+- 샘플 페이로드 및 파서 노트 확인, 수집 배치 이력 관리
+
+### ③ 킬체인 탐지 관제
+- 로그 붙여넣기 또는 파일 업로드, 수집 모드(실시간/배치/기간 조회), 기간·작업명 지정
+- Sigma 룰 사전 매칭 → LLM 정규화 → ATT&CK/CAPEC/CWE 태깅, 심각도·신뢰도 산출
+- 오탐 억제(단일 차단/스캔 이벤트), 공격 IP 기준 킬체인 인시던트 집계
+- 이벤트 테이블: 원본 로그, 수집 경로, 자산, 탐지 근거, 위험 점수
+
+### ④ 위협 모델링 & DevSecOps 게이트
+- 서비스 아키텍처 설명 + 기술 스택 + 규제 기준 입력
+- 6~8개 위협을 전술 단계별로 도출하고 각 위협에 공격 경로·방어 통제·검증 룰 매핑
+- 종합 위험도(0~100) 및 DevSecOps 체크리스트(단계/도구/우선순위) 생성
+
+### ⑤ 온톨로지 & STIX
+- ATT&CK ↔ CAPEC ↔ CWE ↔ CVE 관계 탐색 및 검색
+- STIX 2.1 Bundle 가져오기/내보내기, 노드·엣지 그래프와 타입별 통계, 스키마 검증 결과 표시
+
+---
+
+## 3. 아키텍처
+
+### 전체 구성
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser (SPA)"]
+    UI["React 19 UI<br/>Tailwind CSS v4"]
+    KB["Ontology & Sigma KB<br/>(src/data/knowledgeBase.ts)"]
+    UI <--> KB
+  end
+
+  subgraph Edge["Vercel"]
+    CDN["Static CDN<br/>(dist/)"]
+    FN["Serverless Function<br/>api/index.ts (Express)"]
+  end
+
+  GEMINI["Gemini API<br/>(@google/genai)"]
+
+  UI -- "정적 자산" --> CDN
+  UI -- "JSON /api/*" --> FN
+  FN -- "프롬프트 + 구조화 스키마" --> GEMINI
+  GEMINI -- "구조화 JSON" --> FN
+  FN -- "정규화 이벤트 / 위협 모델 / 추론 결과" --> UI
+```
+
+### 로컬 실행 모드 (단일 프로세스)
+
+```
+server.ts (Express)
+ ├─ /api/*  → server/app.ts (API 라우트)
+ └─ 그 외    → Vite middleware (dev) 또는 dist 정적 서빙 (production)
+```
+
+### 배포 모드 (Vercel)
+
+```
+vercel.json
+ ├─ build: vite build → dist/           → 정적 자산은 CDN
+ ├─ rewrite /api/(.*) → /api           → api/index.ts (Serverless Function)
+ └─ functions: api/index.ts { maxDuration: 60s, memory: 1024MB }
+```
+
+### 로그 분석 데이터 흐름
+
+```
+원본 로그 (Syslog / CEF / JSON / CSV / Auto)
+   │ ① 포맷 파싱
+   ▼
+라인 단위 이기종 소스 추론 (장비군·벤더·자산·타임스탬프·IP 추출)
+   │ ② Sigma 결정론 사전 매칭 (11개 룰, 정규식)
+   ▼
+Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
+   │ ③ 자산 가중치 × 빈도 계수 스코어링
+   ▼
+오탐 억제 판정 → 킬체인 상관분석 (공격 IP 기준, ≥2 전술)
+   ▼
+정규화 이벤트 + 배치 요약 + 킬체인 인시던트
+```
+
+---
+
+## 4. 기술 스택
+
+| 계층 | 기술 |
+| --- | --- |
+| Frontend | React 19, TypeScript, Tailwind CSS v4, lucide-react, motion |
+| Build | Vite 8, `@vitejs/plugin-react`, `@tailwindcss/vite` |
+| API | Node.js (≥20.19), Express 4 |
+| AI | Google Gemini (`@google/genai`), 구조화 JSON 출력(JSON Schema) |
+| 배포 | Vercel (Static CDN + Node Serverless Function) |
+| 품질 | `tsc --noEmit` 타입 검사, Vite 프로덕션 빌드 |
+
+---
+
+## 5. 저장소 구성
+
+```
+.
+├── api/
+│   └── index.ts                  # Vercel Serverless Function 엔트리 (Express 앱 export)
+├── server.ts                     # 로컬 엔트리 (dev: Vite 미들웨어 / prod: dist 서빙)
+├── server/
+│   └── app.ts                    # API 앱 팩토리 — 3개 AI 엔드포인트 + health
+├── src/
+│   ├── App.tsx                   # 셸: 사이드바 내비게이션, KPI 스트립, 다크 모드
+│   ├── main.tsx
+│   ├── index.css                 # Tailwind v4 + 다크 변형 + 폰트/스크롤바
+│   ├── components/
+│   │   ├── AttackNavigator.tsx        # ATT&CK 히트맵 매트릭스
+│   │   ├── LogCollectionView.tsx      # 수집기 설정 · 수집 파이프라인
+│   │   ├── DetectionKillChainView.tsx # 로그 분석 · 킬체인 관제
+│   │   ├── ThreatModelingView.tsx     # 위협 모델링 · DevSecOps 체크리스트
+│   │   └── OntologyExplorer.tsx       # 온톨로지 탐색 · STIX 2.1
+│   ├── data/
+│   │   └── knowledgeBase.ts      # 온톨로지/시그마/자산/수집기/시드 데이터 (약 1.9k lines)
+│   └── types/
+│       └── security.ts          # 도메인 타입 (Event, KillChain, ThreatModel, STIX …)
+├── vercel.json                   # Vercel 빌드 · 리라이트 · 함수 설정
+├── vite.config.ts                # React + Tailwind v4 + '@' alias
+├── tsconfig.json
+├── package.json
+└── .env.example
+```
+
+### 내장 온톨로지 데이터
+
+| 데이터 | 수량 | 설명 |
+| --- | --- | --- |
+| ATT&CK 전술 | 12 | Initial Access ~ Impact |
+| ATT&CK 기법 | 38 | 플랫폼, 한국어 설명, CAPEC 매핑 상태 포함 |
+| CAPEC 패턴 | 24 | 실행 약점, CWE 연결, 한국어 설명 |
+| CWE 약점 | 18 | OWASP 계열, 보완책, DevSecOps 게이트, 코드 수정 예시 |
+| CVE 레코드 | 8 | Log4Shell, XZ 백도어, Citrix Bleed 등 실제 사례 |
+| Sigma 룰 | 11 | WAF, Linux auditd, K8s audit, CloudTrail, Nginx, NGFW/IPS, NetFlow/DNS, DB audit, Windows Event, SIEM CEF |
+| 관제 자산 | 8 | Crown Jewel ~ Dev/Staging 중요도 가중치 |
+| 수집기 기본 구성 | 7 | 장비군별 에이전트/프로토콜/경로 예시 |
+
+---
+
+## 6. API 명세
+
+Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.app`
+
+### `GET /api/health`
+서버 상태 확인.
+
+```json
+{ "status": "ok", "timestamp": "2026-12-07T07:36:47.460Z" }
+```
+
+### `POST /api/threat-model`
+아키텍처 설명을 기반으로 위협 모델과 DevSecOps 체크리스트를 생성합니다.
+
+```json
+// 요청
+{
+  "serviceName": "Payment API",
+  "architectureText": "Cloudflare WAF → Nginx Ingress → Spring Boot API → PostgreSQL(RDS) ...",
+  "techStack": ["Spring Boot", "PostgreSQL", "AWS EKS"],
+  "complianceTarget": "ISMS-P / OWASP ASVS"
+}
+```
+
+응답: `serviceName`, `architectureSummaryKo`, `overallRiskScore`(0–100), `analyzedAt`,
+`threats[]`(`tacticId`, `attackId`, `capecId`, `cweId`, `severity`, `attackPathKo`, `devsecopsControlKo`, `pipelineStage`, `verificationRule` …),
+`devsecopsChecklist[]`(`stage`, `actionKo`, `toolRecommendation`, `priority`).
+
+### `POST /api/analyze-logs`
+이기종 로그를 정규화·분류·스코어링하고 킬체인 상관분석 결과를 반환합니다.
+
+```json
+// 요청 (단일 로그)
+{
+  "rawLogs": "2026-12-06T23:01:12Z edge-ngfw-01 THREAT|vulnerability|src=198.51.100.44 dst=10.20.4.15 dst_port=5432 action=allow",
+  "sourceType": "auto-heterogeneous",
+  "collectionMode": "batch-upload",
+  "fileFormat": "auto",
+  "periodStart": "2026-12-01T00:00:00Z",
+  "periodEnd": "2026-12-07T00:00:00Z",
+  "batchName": "12월 1주차 통합 수집"
+}
+```
+
+```json
+// 요청 (수집기 연결 방식)
+{
+  "connectorEntries": [
+    {
+      "connectorId": "COL-DB-07",
+      "collectorAgent": "Elastic Agent / Filebeat",
+      "sourcePath": "/var/lib/postgresql/16/data/log/pgaudit-*.csv",
+      "sourceType": "DB-Audit",
+      "deviceCategory": "데이터베이스",
+      "targetAssetId": "asset-core-db",
+      "fileFormat": "csv",
+      "rawLogs": "timestamp,device,src_ip,message\n2026-12-06T23:03:10Z,core-postgres-db,198.51.100.44,\"pgaudit AUDIT: SESSION,14,1,READ,SELECT * FROM customer_pii_master;\""
+    }
+  ]
+}
+```
+
+응답: `events[]`(`attackId`, `tacticId`, `capecId`, `cweId`, `matchedBy`, `baseSeverityScore`, `assetRiskScore`, `suppressedAsNoise`, `killChainId`, `reasoningKo` …),
+`batchSummary`(건수·활성/억제·장비군·커넥터 요약), `isBatchKillChain`.
+
+> 한 번의 요청은 최대 25개 로그 라인을 처리합니다.
+
+### `POST /api/infer-mapping`
+공식 매핑이 없는 ATT&CK 기법에 대해 의미적으로 유사한 CAPEC 후보를 추론합니다.
+
+```json
+// 요청
+{ "techniqueId": "T1098" }
+```
+
+```json
+// 응답 (예시)
+{
+  "techniqueId": "T1098",
+  "bridgeSummaryKo": "IAM 정책·자격 증명 조작은 권한 남용과 계정 위장으로 이어집니다.",
+  "candidates": [
+    { "capecId": "CAPEC-122", "capecName": "Privilege Abuse", "confidence": 92, "relatedCweIds": ["CWE-269"], "rationaleKo": "…" }
+  ]
+}
+```
+
+### 오류 응답
+
+| HTTP | 의미 |
+| --- | --- |
+| 400 | 입력 누락 또는 `GEMINI_API_KEY` 미설정 |
+| 403 | Gemini API 키 인증 실패 |
+| 404 | 온톨로지에 없는 기법 ID |
+| 429 | Gemini 요청 한도 초과 |
+| 500 | 분석 엔진 내부 오류 |
+
+---
+
+## 7. 로컬 실행
+
+**요구 사항:** Node.js ≥ 20.19, npm
+
+```bash
+# 1) 의존성 설치
+npm install
+
+# 2) 환경 변수 (.env)
+cp .env.example .env
+# .env 에 GEMINI_API_KEY 설정
+
+# 3) 개발 서버 (Express + Vite HMR, 기본 포트 3000)
+npm run dev
+
+# 4) 프로덕션 빌드 및 실행
+npm run build
+npm start            # NODE_ENV=production, dist 정적 서빙 + API
+
+# 타입 검사
+npm run lint
+```
+
+브라우저에서 `http://localhost:3000` 접속.
+
+---
+
+## 8. Vercel 배포
+
+### 방법 A. Git 연동 (권장)
+
+1. [vercel.com/new](https://vercel.com/new) → GitHub 저장소 `kjh9171/cert_ThreatGraph-SecOps` Import
+2. Framework Preset: **Vite** (자동 감지)
+3. Build Command `npm run build`, Output Directory `dist` (자동 감지)
+4. **Environment Variables**: `GEMINI_API_KEY` 등록 (Production / Preview / Development)
+5. Deploy
+
+### 방법 B. Vercel CLI
+
+```bash
+npm i -g vercel
+vercel          # 프로젝트 링크 및 프리뷰 배포
+vercel --prod   # 프로덕션 배포
+```
+
+`vercel.json`이 빌드·정적 출력·API 리라이트·함수 리소스를 정의합니다.
+
+```json
+{
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": { "api/index.ts": { "maxDuration": 60, "memory": 1024 } },
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api" }]
+}
+```
+
+> **참고**
+> - `GEMINI_API_KEY`는 서버 측 환경 변수로만 사용되며 클라이언트 번들에 포함되지 않습니다.
+> - Gemini 호출은 분석량·모델에 따라 수십 초가 걸릴 수 있어 함수 `maxDuration`을 60초로 설정했습니다.
+> - 로컬 `npm run preview`(순수 정적 프리뷰)에서는 API가 동작하지 않습니다. API까지 확인하려면 `npm run dev` 또는 `npm start`를 사용하세요.
+
+---
+
+## 9. 환경 변수
+
+| 이름 | 필수 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `GEMINI_API_KEY` | ✅ | — | Gemini API 키. AI 분석 엔드포인트에서 사용 |
+| `GEMINI_MODEL` | ⬜ | `gemini-4-hydrogen` | 사용할 Gemini 모델 ID |
+| `PORT` | ⬜ | `3000` | 로컬 서버 포트 |
+| `NODE_ENV` | ⬜ | — | `production`이면 dist 정적 서빙, 아니면 Vite 미들웨어 |
+
+---
+
+## 10. 보안 설계 원칙
+
+| 영역 | 적용 내용 |
+| --- | --- |
+| 시크릿 관리 | API 키는 서버 런타임 환경 변수로만 접근, 프론트엔드 번들에 미포함 |
+| 입력 검증 | JSON body 2MB 제한, 필수 입력 검증, 로그 라인 최대 25건 처리 |
+| 최소 권한 | 로그 분석은 읽기 전용 분류, DB/시스템 명령 실행 없음 |
+| 데이터 최소화 | 로그는 요청 처리 중에만 사용하며 서버에 영속 저장하지 않음 (인메모리 데모 구조) |
+| 공급망 | lockfile 고정, `npm audit` 0 취약점 기준 유지 |
+| 프롬프트 격리 | 로그 원문은 JSON 스키마로 구조화된 출력만 강제하는 분석 프롬프트 내 데이터로 전달 |
+
+### 운영(멀티테넌시) 전환 시 추가 필요 사항
+
+- 사용자 인증/인가 (OIDC + RBAC: analyst / responder / admin)
+- 테넌트별 데이터 격리 및 감사 로그
+- 로그 저장소(예: ClickHouse / S3 + OpenSearch)와 보존 정책
+- 비밀 관리(KMS/Vault), 전송·저장 암호화
+- API 요청 속도 제한 및 비용 가드레일
+
+---
+
+## 11. 로드맵
+
+- [ ] 실시간 스트림 수집 커넥터 (Kafka / Kinesis / Pub/Sub)
+- [ ] Sigma 룰 자동 생성·튜닝 및 룰 저장소
+- [ ] STIX/TAXII 서버 연동 및 지식 그래프 영속화
+- [ ] 멀티테넌시 · RBAC · 감사 로그
+- [ ] 인시던트 대응 플레이북(SOAR) 연계
+- [ ] 리포트 내보내기 (PDF / Markdown)
+
+---
+
+## 12. 라이선스
+
+내부/비공개 프로젝트 (`private: true`). 별도 라이선스 정책은 저장소 소유자와 협의.

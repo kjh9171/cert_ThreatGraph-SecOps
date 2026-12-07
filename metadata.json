@@ -1,0 +1,6 @@
+{
+  "name": "ThreatGraph SecOps",
+  "description": "MITRE ATT&CK과 CAPEC 온톨로지 기반 End-to-End 위협 모델링, 킬체인 상관분석 및 DevSecOps 보안 관제 SaaS",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
