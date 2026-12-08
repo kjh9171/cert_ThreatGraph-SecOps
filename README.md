@@ -71,6 +71,7 @@
 - STIX 2.1 Bundle 가져오기/내보내기, 노드·엣지 그래프와 타입별 통계, 스키마 검증 결과 표시
 
 ### ⑥ 로그 분석 & 공격 흐름
+- 출발지/목적지 IP·포트·호스트명에서 공격자와 공격 대상 자산을 도출 (고정 자산 카탈로그 미사용)
 - 시간대별 시계열 추이, 목적지 포트(443·5432·8080·22) 분포
 - `Src IP → Dst Asset:Port → ATT&CK → CAPEC → CWE` 5단계 공격 흐름 카드
 - 이벤트별 공격 유형·라벨 상태(GOLD / AI_PRELABELED / BENIGN / PENDING) 테이블
@@ -210,7 +211,7 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 | CWE 약점 | 18 | OWASP 계열, 보완책, DevSecOps 게이트, 코드 수정 예시 |
 | CVE 레코드 | 8 | Log4Shell, XZ 백도어, Citrix Bleed 등 실제 사례 |
 | Sigma 룰 | 11 | WAF, Linux auditd, K8s audit, CloudTrail, Nginx, NGFW/IPS, NetFlow/DNS, DB audit, Windows Event, SIEM CEF |
-| 관제 자산 | 8 | Crown Jewel ~ Dev/Staging 중요도 가중치 |
+| 데모 자산(개발 모드) | 8 | 로컬 데모용. 운영에서는 로그의 출발지/목적지 IP·포트·호스트명으로 자산 도출 |
 | 로그 소스 기본 구성 | 7 | 장비군별 제조사/로그 포맷 예시 |
 
 ---

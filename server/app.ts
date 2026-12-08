@@ -6,10 +6,10 @@ import {
   ATTACK_TECHNIQUES,
   CAPEC_PATTERNS,
   CWE_WEAKNESSES,
-  MONITORED_ASSETS,
   SIGMA_RULES,
   inferHeterogeneousSource,
 } from '../src/data/knowledgeBase.ts';
+import { assetIdFromNetwork, extractNetworkTuple } from '../src/lib/logParsing.ts';
 import type {
   AnalyzedEvent,
   ContactInquiry,
@@ -82,6 +82,23 @@ interface LineClassification {
  * Sigma 사전매칭이 없는 라인에 대해서만 최소 시그니처로 분류한다.
  */
 function heuristicClassify(line: string, lineIndex: number): LineClassification {
+  if (
+    /GET\s+\/(healthz|health|readyz|livez|metrics|static\/|favicon\.ico|robots\.txt)\b/i.test(line) ||
+    /\b(200|204)\s+OK\b\s*$/i.test(line)
+  ) {
+    return {
+      lineIndex,
+      attackId: 'BENIGN',
+      tacticId: '',
+      capecId: '',
+      cweId: '',
+      confidence: 90,
+      baseSeverityScore: 1.0,
+      isBlockedOrSingleScan: true,
+      reasoningKo: '정상 헬스체크/정적 리소스 패턴으로 판정되어 오탐 억제 대상입니다.',
+    };
+  }
+
   const rules: Array<Omit<LineClassification, 'lineIndex' | 'isBlockedOrSingleScan'> & { pattern: RegExp }> = [
     {
       pattern: /union\s+select|or\s+['"]?1['"]?\s*=\s*['"]?1|sleep\s*\(|benchmark\s*\(/i,
@@ -577,7 +594,6 @@ ${safeArchitectureText}
       const {
         rawLogs,
         sourceType = 'auto-heterogeneous',
-        assetId,
         sourceIp,
         collectionMode = 'batch-upload',
         fileFormat = 'auto',
@@ -589,7 +605,6 @@ ${safeArchitectureText}
       } = req.body as {
         rawLogs?: string;
         sourceType?: LogSourceType | 'auto-heterogeneous';
-        assetId?: string;
         sourceIp?: string;
         collectionMode?: 'realtime' | 'batch-upload' | 'period-pull';
         fileFormat?: LogFormat;
@@ -602,7 +617,6 @@ ${safeArchitectureText}
           vendor?: string;
           sourceType: LogSourceType;
           deviceCategory: DeviceCategory;
-          targetAssetId: string;
           fileFormat: LogFormat;
           rawLogs: string;
         }>;
@@ -668,7 +682,6 @@ ${safeArchitectureText}
         vendor?: string;
         forcedSourceType?: LogSourceType | 'auto-heterogeneous';
         forcedDeviceCategory?: DeviceCategory;
-        forcedAssetId?: string;
       }
 
       let rawItems: RawItemWithConfig[] = [];
@@ -683,7 +696,6 @@ ${safeArchitectureText}
               vendor: entry.vendor,
               forcedSourceType: entry.sourceType,
               forcedDeviceCategory: entry.deviceCategory,
-              forcedAssetId: entry.targetAssetId,
             });
           }
         }
@@ -695,7 +707,6 @@ ${safeArchitectureText}
         rawItems = parseFormatLines(rawLogs, fileFormat).map((line) => ({
           line,
           forcedSourceType: sourceType,
-          forcedAssetId: assetId,
         }));
       }
 
@@ -711,10 +722,14 @@ ${safeArchitectureText}
       // Line-level heterogeneous routing + deterministic Sigma match
       const preparedLines = rawItems.map((rawItem) => {
         const inferred = inferHeterogeneousSource(rawItem.line, rawItem.forcedSourceType ?? sourceType);
-        const resolvedAssetId = rawItem.forcedAssetId && rawItem.forcedAssetId !== 'auto'
-          ? rawItem.forcedAssetId
-          : inferred.suggestedAssetId;
-        const lineAsset = MONITORED_ASSETS.find((a) => a.id === resolvedAssetId) ?? MONITORED_ASSETS[1];
+        const tuple = extractNetworkTuple(rawItem.line);
+        const targetAssetName =
+          tuple.hostname || tuple.dstIp || rawItem.vendor || inferred.deviceVendor;
+        const targetAssetId = assetIdFromNetwork(
+          tuple.dstIp,
+          tuple.hostname || rawItem.vendor || inferred.deviceVendor
+        );
+        const attackerIp = tuple.srcIp || sourceIp?.trim() || '';
 
         let matchedRule = null;
         for (const rule of SIGMA_RULES) {
@@ -735,7 +750,11 @@ ${safeArchitectureText}
             ...inferred,
             deviceCategory: rawItem.forcedDeviceCategory ?? inferred.deviceCategory,
           },
-          asset: lineAsset,
+          attackerIp,
+          targetAssetId,
+          targetAssetName,
+          targetIp: tuple.dstIp,
+          targetPort: tuple.dstPort,
           sigmaRule: matchedRule,
         };
       });
@@ -763,7 +782,9 @@ ${preparedLines
     (item, i) =>
       `${i + 1}. [장비분류: ${item.inferred.deviceCategory} / ${item.inferred.deviceVendor}]${
         item.vendor ? ` [제조사/장비: ${item.vendor}]` : ''
-      } [자산: ${item.asset.name}(${item.asset.criticalityWeight}x)] [Sigma 사전매칭: ${
+      } [공격자 IP: ${item.attackerIp || '미상'}] [공격 대상: ${item.targetAssetName}${
+        item.targetIp ? `(${item.targetIp}${item.targetPort ? `:${item.targetPort}` : ''})` : ''
+      }] [Sigma 사전매칭: ${
         item.sigmaRule ? `${item.sigmaRule.id} -> ${item.sigmaRule.attackId}/${item.sigmaRule.capecId}` : '없음(LLM 시맨틱 분류 필요)'
       }] ${item.line}`
   )
@@ -809,6 +830,9 @@ ${preparedLines
         usedFallback = true;
         llmResults = preparedLines.map((item, idx) => {
           const sigma = item.sigmaRule;
+          const heuristic = heuristicClassify(item.line, idx + 1);
+          // 정상 헬스체크/정적 리소스는 Sigma 매칭보다 우선해 오탐을 억제한다.
+          if (heuristic.attackId === 'BENIGN') return heuristic;
           if (sigma) {
             const tacticId =
               ATTACK_TECHNIQUES.find((technique) => technique.id === sigma.attackId)?.tacticId ??
@@ -825,12 +849,14 @@ ${preparedLines
               reasoningKo: `Sigma 시그니처(${sigma.title}) 단독 매칭: Gemini 없이 로컬 룰로 분류함.`,
             };
           }
-          return heuristicClassify(item.line, idx + 1);
+          return heuristic;
         });
       }
 
       const batchId = `BATCH-${randomUUID().slice(0, 8).toUpperCase()}`;
-      const uniqueTacticsInBatch = new Set(llmResults.map((r) => r.tacticId));
+      const uniqueTacticsInBatch = new Set(
+        llmResults.map((r) => r.tacticId).filter(Boolean)
+      );
       const isBatchKillChain = uniqueTacticsInBatch.size >= 2;
 
       const startMs = periodStart ? Date.parse(periodStart) : NaN;
@@ -840,17 +866,29 @@ ${preparedLines
       const events: AnalyzedEvent[] = preparedLines.map((item, idx) => {
         const sigma = item.sigmaRule;
         const llm = llmResults.find((r) => r.lineIndex === idx + 1) ?? llmResults[idx];
+        const isBenign = llm?.attackId === 'BENIGN';
 
-        const baseSeverity = Math.max(1, Math.min(10, Number(llm?.baseSeverityScore || (sigma ? 7.5 : 5.5))));
+        const baseSeverity = isBenign
+          ? 1.0
+          : Math.max(1, Math.min(10, Number(llm?.baseSeverityScore || (sigma ? 7.5 : 5.5))));
         const freqFactor = 1 + Math.min(existingFrequency + idx, 5) * 0.06;
-        const assetRiskScore = Number((baseSeverity * item.asset.criticalityWeight * freqFactor).toFixed(1));
+        const assetRiskScore = Number((baseSeverity * freqFactor).toFixed(1));
 
         const suppressedAsNoise =
-          !isBatchKillChain &&
-          preparedLines.length === 1 &&
-          (Boolean(llm?.isBlockedOrSingleScan) || /404|403|WAF-BLOCKED/i.test(item.line));
+          isBenign ||
+          (!isBatchKillChain &&
+            preparedLines.length === 1 &&
+            (Boolean(llm?.isBlockedOrSingleScan) || /404|403|WAF-BLOCKED/i.test(item.line)));
 
-        const matchedBy: AnalyzedEvent['matchedBy'] = sigma ? 'Sigma + LLM' : 'Gemini LLM Classifier';
+        const matchedBy: AnalyzedEvent['matchedBy'] = isBenign
+          ? 'Local Heuristic'
+          : sigma
+            ? usedFallback
+              ? 'Sigma Rule'
+              : 'Sigma + LLM'
+            : usedFallback
+              ? 'Local Heuristic'
+              : 'Gemini LLM Classifier';
 
         let resolvedTimestamp = item.inferred.extractedTimestamp;
         if (!resolvedTimestamp) {
@@ -862,8 +900,6 @@ ${preparedLines
           }
         }
 
-        const resolvedIp = item.inferred.extractedIp || sourceIp?.trim() || '198.51.100.77';
-
         return {
           id: `EVT-${randomUUID().slice(0, 8).toUpperCase()}-${idx + 1}`,
           timestamp: resolvedTimestamp,
@@ -873,25 +909,31 @@ ${preparedLines
           collectionMode,
           ingestBatchId: batchId,
           connectorId: item.connectorId,
-          assetId: item.asset.id,
-          sourceIp: resolvedIp,
+          assetId: item.targetAssetId,
+          targetAssetName: item.targetAssetName,
+          dstIp: item.targetIp || undefined,
+          dstPort: item.targetPort || undefined,
+          sourceIp: item.attackerIp,
           rawLog: item.line,
-          attackId: llm?.attackId || sigma?.attackId || 'T1190',
-          tacticId: llm?.tacticId || 'TA0001',
-          capecId: llm?.capecId || sigma?.capecId || 'CAPEC-66',
-          cweId: llm?.cweId || sigma?.cweId || 'CWE-89',
+          attackId: isBenign ? '' : llm?.attackId || sigma?.attackId || 'T1190',
+          tacticId: isBenign ? '' : llm?.tacticId || 'TA0001',
+          capecId: isBenign ? '' : llm?.capecId || sigma?.capecId || 'CAPEC-66',
+          cweId: isBenign ? '' : llm?.cweId || sigma?.cweId || 'CWE-89',
           matchedBy,
           sigmaRuleId: sigma?.id,
-          confidence: llm?.confidence ?? (sigma ? 95 : 82),
+          confidence: isBenign ? 90 : llm?.confidence ?? (sigma ? 95 : 82),
           baseSeverityScore: baseSeverity,
           assetRiskScore,
           suppressedAsNoise,
-          suppressionReason: suppressedAsNoise
-            ? '단일 저신호/차단 이벤트이며 연쇄 킬체인이 형성되지 않아 알림 피로도 방지 정책으로 억제됨'
-            : undefined,
-          killChainId: isBatchKillChain
-            ? `KC-${randomUUID().slice(0, 8).toUpperCase()}`
-            : undefined,
+          suppressionReason: isBenign
+            ? '정상 헬스체크/정적 리소스 패턴으로 판정되어 억제됨'
+            : suppressedAsNoise
+              ? '단일 저신호/차단 이벤트이며 연쇄 킬체인이 형성되지 않아 알림 피로도 방지 정책으로 억제됨'
+              : undefined,
+          killChainId:
+            isBatchKillChain && !isBenign
+              ? `KC-${randomUUID().slice(0, 8).toUpperCase()}`
+              : undefined,
           reasoningKo: llm?.reasoningKo || sigma?.descriptionKo || '이기종 로그 시맨틱 분류 완료',
         };
       });

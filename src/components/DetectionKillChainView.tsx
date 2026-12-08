@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import {
   ATTACK_TACTICS,
-  MONITORED_ASSETS,
   REALTIME_STREAM_SAMPLES,
   SIGMA_RULES,
 } from '../data/knowledgeBase';
@@ -107,7 +106,6 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
   const [ingestTab, setIngestTab] = useState<'batch' | 'realtime'>('batch');
   const [sourceType, setSourceType] = useState<LogSourceType | 'auto-heterogeneous'>('auto-heterogeneous');
   const [fileFormat, setFileFormat] = useState<LogFormat>('auto');
-  const [assetId, setAssetId] = useState<string>('auto');
   const [sourceIp, setSourceIp] = useState<string>(DEMO_MODE ? '203.0.113.45' : '');
   const [batchName, setBatchName] = useState<string>(
     DEMO_MODE ? HETEROGENEOUS_SCENARIOS[0].batchName : ''
@@ -161,7 +159,6 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
     if (!s) return;
     setSourceType(s.sourceType);
     setFileFormat(s.fileFormat);
-    setAssetId('auto');
     setSourceIp(s.sourceIp);
     setBatchName(s.batchName);
     setUploadedFileName(null);
@@ -204,7 +201,6 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
         body: JSON.stringify({
           rawLogs: payload.logs,
           sourceType: payload.srcType,
-          assetId,
           sourceIp: payload.ip,
           collectionMode: payload.mode,
           fileFormat: payload.format,
@@ -398,7 +394,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
                     장비 / 로그 소스
@@ -438,23 +434,6 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                   </select>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                    기본 자산 매핑
-                  </label>
-                  <select
-                    value={assetId}
-                    onChange={(e) => setAssetId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                  >
-                    <option value="auto">장비별 자산 자동 매핑</option>
-                    {MONITORED_ASSETS.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({a.criticalityWeight}x)
-                      </option>
-                    ))}
-                  </select>
-                </div>
               </div>
 
               {/* File Drop / Picker */}
@@ -668,7 +647,6 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
 
         <div className="space-y-3">
           {killChains.map((kc) => {
-            const targetAsset = MONITORED_ASSETS.find((a) => a.id === kc.assetId);
             return (
               <div
                 key={kc.id}
@@ -690,7 +668,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                     </span>
                     <span className="text-slate-400">·</span>
                     <span className="text-slate-600 dark:text-slate-300">
-                      최종 표적: {targetAsset?.name ?? kc.assetId}
+                      최종 표적: {kc.assetName ?? kc.assetId}
                     </span>
                     <span className="text-slate-400">·</span>
                     <span className="font-semibold text-red-700 dark:text-red-400">
@@ -795,7 +773,6 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
                 {filteredEvents.map((evt) => {
-                  const asset = MONITORED_ASSETS.find((a) => a.id === evt.assetId);
                   const tactic = ATTACK_TACTICS.find((t) => t.id === evt.tacticId);
                   return (
                     <tr
@@ -821,7 +798,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-medium text-slate-900 dark:text-slate-100">
-                          {asset?.name ?? evt.assetId}
+                          {evt.targetAssetName ?? evt.assetId}
                         </div>
                         <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                           {evt.sourceIp}
@@ -829,10 +806,10 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-mono font-semibold text-blue-700 dark:text-blue-400">
-                          {evt.attackId} · {evt.capecId}
+                          {evt.attackId || 'BENIGN'} · {evt.capecId || '-'}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {tactic?.nameKo ?? evt.tacticId} · {evt.cweId}
+                          {tactic?.nameKo ?? (evt.tacticId || '정상')} · {evt.cweId || '-'}
                         </div>
                       </td>
                       <td className="py-3 px-3 space-y-1">
@@ -862,7 +839,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                           {evt.assetRiskScore.toFixed(1)}
                         </div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                          {evt.suppressedAsNoise ? '억제됨' : `가중치 ${asset?.criticalityWeight ?? 1}x`}
+                          {evt.suppressedAsNoise ? '억제됨' : `${evt.confidence}% 신뢰`}
                         </div>
                       </td>
                     </tr>

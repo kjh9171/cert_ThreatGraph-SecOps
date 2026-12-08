@@ -119,7 +119,6 @@ export interface LogCollectorConfig {
   sourceType: LogSourceType;
   vendor: string;
   fileFormat: LogFormat;
-  targetAssetId: string;
   lastCollectedAt?: string;
   lastCollectedCount?: number;
   samplePayload: string;
@@ -136,13 +135,16 @@ export interface AnalyzedEvent {
   ingestBatchId?: string;
   connectorId?: string;
   assetId: string;
+  targetAssetName?: string;
+  dstIp?: string;
+  dstPort?: number;
   sourceIp: string;
   rawLog: string;
   attackId: string;
   tacticId: string;
   capecId: string;
   cweId: string;
-  matchedBy: 'Sigma Rule' | 'Gemini LLM Classifier' | 'Sigma + LLM';
+  matchedBy: 'Sigma Rule' | 'Gemini LLM Classifier' | 'Sigma + LLM' | 'Local Heuristic';
   sigmaRuleId?: string;
   confidence: number;
   baseSeverityScore: number; // 1-10
@@ -172,6 +174,7 @@ export interface KillChainIncident {
   id: string;
   titleKo: string;
   assetId: string;
+  assetName?: string;
   sourceIp: string;
   stages: {
     tacticId: string;

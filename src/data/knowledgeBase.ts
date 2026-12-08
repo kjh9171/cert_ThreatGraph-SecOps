@@ -1125,7 +1125,6 @@ export function inferHeterogeneousSource(
   sourceType: LogSourceType;
   deviceCategory: DeviceCategory;
   deviceVendor: string;
-  suggestedAssetId: string;
   extractedTimestamp?: string;
   extractedIp?: string;
 } {
@@ -1135,23 +1134,10 @@ export function inferHeterogeneousSource(
   const extractedTimestamp = isoTsMatch ? isoTsMatch[0].replace(' ', 'T') + (isoTsMatch[0].endsWith('Z') ? '' : 'Z') : undefined;
 
   if (forcedSource && forcedSource !== 'auto-heterogeneous') {
-    const defaultAssets: Record<LogSourceType, string> = {
-      WAF: 'asset-api-gw',
-      'Firewall/IPS': 'asset-edge-ngfw',
-      'SIEM-CEF': 'asset-siem-hub',
-      'Network-Flow': 'asset-core-switch',
-      CloudTrail: 'asset-eks-worker',
-      'K8s-Audit': 'asset-eks-worker',
-      'Linux-Audit': 'asset-eks-worker',
-      'Windows-Event': 'asset-win-dc',
-      Nginx: 'asset-api-gw',
-      'DB-Audit': 'asset-core-db',
-    };
     return {
       sourceType: forcedSource,
       deviceCategory: DEVICE_CATEGORY_BY_SOURCE[forcedSource],
       deviceVendor: forcedSource,
-      suggestedAssetId: defaultAssets[forcedSource],
       extractedTimestamp,
       extractedIp,
     };
@@ -1164,7 +1150,6 @@ export function inferHeterogeneousSource(
       sourceType: 'SIEM-CEF',
       deviceCategory: 'SIEM 장비',
       deviceVendor: rawLine.includes('Palo Alto') ? 'SIEM (PaloAlto CEF)' : 'Enterprise SIEM',
-      suggestedAssetId: 'asset-siem-hub',
       extractedTimestamp,
       extractedIp,
     };
@@ -1174,7 +1159,6 @@ export function inferHeterogeneousSource(
       sourceType: 'DB-Audit',
       deviceCategory: '데이터베이스',
       deviceVendor: lower.includes('mysql') ? 'MySQL Enterprise Audit' : 'PostgreSQL pgaudit',
-      suggestedAssetId: 'asset-core-db',
       extractedTimestamp,
       extractedIp,
     };
@@ -1184,7 +1168,6 @@ export function inferHeterogeneousSource(
       sourceType: 'Network-Flow',
       deviceCategory: '네트워크 장비',
       deviceVendor: lower.includes('cisco') ? 'Cisco IOS / NetFlow' : 'Core Switch & DNS',
-      suggestedAssetId: 'asset-core-switch',
       extractedTimestamp,
       extractedIp,
     };
@@ -1194,7 +1177,6 @@ export function inferHeterogeneousSource(
       sourceType: 'Firewall/IPS',
       deviceCategory: '단일 보안장비',
       deviceVendor: lower.includes('forti') ? 'FortiGate NGFW' : 'Palo Alto NGFW/IPS',
-      suggestedAssetId: 'asset-edge-ngfw',
       extractedTimestamp,
       extractedIp,
     };
@@ -1204,7 +1186,6 @@ export function inferHeterogeneousSource(
       sourceType: 'Windows-Event',
       deviceCategory: '서버/클라우드',
       deviceVendor: 'Windows Server / Sysmon',
-      suggestedAssetId: 'asset-win-dc',
       extractedTimestamp,
       extractedIp,
     };
@@ -1214,7 +1195,6 @@ export function inferHeterogeneousSource(
       sourceType: 'CloudTrail',
       deviceCategory: '서버/클라우드',
       deviceVendor: 'AWS CloudTrail',
-      suggestedAssetId: 'asset-core-db',
       extractedTimestamp,
       extractedIp,
     };
@@ -1224,7 +1204,6 @@ export function inferHeterogeneousSource(
       sourceType: 'K8s-Audit',
       deviceCategory: '서버/클라우드',
       deviceVendor: 'Kubernetes Audit',
-      suggestedAssetId: 'asset-eks-worker',
       extractedTimestamp,
       extractedIp,
     };
@@ -1234,7 +1213,6 @@ export function inferHeterogeneousSource(
       sourceType: 'Linux-Audit',
       deviceCategory: '서버/클라우드',
       deviceVendor: 'Linux auditd',
-      suggestedAssetId: 'asset-eks-worker',
       extractedTimestamp,
       extractedIp,
     };
@@ -1244,7 +1222,6 @@ export function inferHeterogeneousSource(
       sourceType: 'WAF',
       deviceCategory: '단일 보안장비',
       deviceVendor: 'Cloudflare / ModSecurity WAF',
-      suggestedAssetId: 'asset-api-gw',
       extractedTimestamp,
       extractedIp,
     };
@@ -1253,7 +1230,6 @@ export function inferHeterogeneousSource(
     sourceType: 'Nginx',
     deviceCategory: '서버/클라우드',
     deviceVendor: 'Nginx Web Server',
-    suggestedAssetId: 'asset-dev-sandbox',
     extractedTimestamp,
     extractedIp,
   };
@@ -1268,7 +1244,6 @@ export const DEFAULT_LOG_COLLECTORS: LogCollectorConfig[] = [
     sourceType: 'Firewall/IPS',
     vendor: 'Palo Alto PAN-OS',
     fileFormat: 'cef',
-    targetAssetId: 'asset-edge-ngfw',
     lastCollectedAt: '2026-12-06T22:25:00Z',
     lastCollectedCount: 3,
     samplePayload:
@@ -1283,7 +1258,6 @@ export const DEFAULT_LOG_COLLECTORS: LogCollectorConfig[] = [
     sourceType: 'WAF',
     vendor: 'Cloudflare WAF',
     fileFormat: 'json',
-    targetAssetId: 'asset-api-gw',
     lastCollectedAt: '2026-12-06T22:25:00Z',
     lastCollectedCount: 2,
     samplePayload:
@@ -1298,7 +1272,6 @@ export const DEFAULT_LOG_COLLECTORS: LogCollectorConfig[] = [
     sourceType: 'SIEM-CEF',
     vendor: 'Splunk Enterprise Security',
     fileFormat: 'cef',
-    targetAssetId: 'asset-siem-hub',
     lastCollectedAt: '2026-12-06T22:22:05Z',
     lastCollectedCount: 1,
     samplePayload:
@@ -1313,7 +1286,6 @@ export const DEFAULT_LOG_COLLECTORS: LogCollectorConfig[] = [
     sourceType: 'Network-Flow',
     vendor: 'Cisco NetFlow v9',
     fileFormat: 'kv',
-    targetAssetId: 'asset-core-switch',
     lastCollectedAt: '2026-12-06T22:21:10Z',
     lastCollectedCount: 1,
     samplePayload:
@@ -1328,7 +1300,6 @@ export const DEFAULT_LOG_COLLECTORS: LogCollectorConfig[] = [
     sourceType: 'Linux-Audit',
     vendor: 'Linux auditd / K8s Audit',
     fileFormat: 'syslog',
-    targetAssetId: 'asset-eks-worker',
     lastCollectedAt: '2026-12-06T22:16:02Z',
     lastCollectedCount: 2,
     samplePayload:
@@ -1343,7 +1314,6 @@ export const DEFAULT_LOG_COLLECTORS: LogCollectorConfig[] = [
     sourceType: 'Windows-Event',
     vendor: 'Microsoft Sysmon / Windows Event',
     fileFormat: 'welf',
-    targetAssetId: 'asset-win-dc',
     samplePayload:
       '2026-12-06T23:02:40Z win-ad-dc01 EventID=4688 Process=powershell.exe CommandLine="powershell -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA..." src=198.51.100.44',
     parserNoteKo: 'EventID 4688/4625 및 Sysmon 프로세스 생성 로그에서 난독화 PowerShell·LSASS 접근(CAPEC-242) 탐지',
@@ -1356,7 +1326,6 @@ export const DEFAULT_LOG_COLLECTORS: LogCollectorConfig[] = [
     sourceType: 'DB-Audit',
     vendor: 'PostgreSQL pgaudit',
     fileFormat: 'csv',
-    targetAssetId: 'asset-core-db',
     lastCollectedAt: '2026-12-06T22:20:11Z',
     lastCollectedCount: 1,
     samplePayload:
@@ -1633,7 +1602,7 @@ export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] 
   const byIp = new Map<string, AnalyzedEvent[]>();
 
   for (const evt of activeEvents) {
-    if (!evt.sourceIp) continue;
+    if (!evt.sourceIp || !evt.tacticId) continue;
     const key = evt.sourceIp;
     const list = byIp.get(key) ?? [];
     list.push(evt);
@@ -1659,7 +1628,9 @@ export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] 
       const avgScore = sorted.reduce((acc, s) => acc + s.assetRiskScore, 0) / sorted.length;
       const chainBonus = Math.min(uniqueTactics.size * 8, 35);
       const compositeScore = Math.min(100, Math.round(avgScore * 5.2 + chainBonus));
-      const lastAsset = sorted[sorted.length - 1].assetId;
+      const lastEvent = sorted[sorted.length - 1];
+      const lastAsset = lastEvent.assetId;
+      const lastAssetName = lastEvent.targetAssetName || lastEvent.dstIp || lastAsset;
 
       const ipKey = ip.replace(/[^0-9A-Za-z]+/g, '-');
       incidents.push({
@@ -1671,12 +1642,13 @@ export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] 
             ? `다단계 클라우드 침투 킬체인 (${uniqueTactics.size}개 전술 연쇄 탐지)`
             : `연쇄 공격 체인 감지 (${uniqueTactics.size}단계 전술 연계)`,
         assetId: lastAsset,
+        assetName: lastAssetName,
         sourceIp: ip,
         stages,
         compositeScore,
         severity: compositeScore >= 85 ? 'critical' : compositeScore >= 65 ? 'high' : 'medium',
         status: compositeScore >= 85 ? 'Active' : 'Investigating',
-        recommendedActionKo: `즉시 공격 IP(${ip}) Egress/Ingress 차단, 관련 자격 증명 회전 및 영향 자산(${lastAsset}) 격리 검토가 필요합니다.`,
+        recommendedActionKo: `즉시 공격 IP(${ip}) Egress/Ingress 차단, 관련 자격 증명 회전 및 영향 자산(${lastAssetName}) 격리 검토가 필요합니다.`,
       });
       idx++;
     }

@@ -162,7 +162,7 @@ export interface CustomKnowledgeRecord {
 
 | Method | Path | Body / Query | 응답 |
 | --- | --- | --- | --- |
-| POST | `/api/labeling/prelabel` | `{ events: RawLogEvent[], assetId?: string, tenantId?: string }` | `{ events: EnrichedSecurityEvent[], usedFallback: boolean }` |
+| POST | `/api/labeling/prelabel` | `{ events: RawLogEvent[], sourceIp?: string, tenantId?: string }` | `{ events: EnrichedSecurityEvent[], usedFallback: boolean }` |
 | POST | `/api/kb/ingest` | `{ records: CustomKnowledgeRecord[] }` | `{ added: number, duplicates: number, rejected: number }` |
 | POST | `/api/kb/search` | `{ query: string, topK?: number, includeBenign?: boolean }` | `{ matches: Array<{ record, score }> }` |
 | GET | `/api/kb/sigma-drafts` | `?tenantId=&minSamples=` | `{ drafts: SigmaDraft[] }` |
@@ -261,12 +261,13 @@ interface DataLabelingKBViewProps {
 ### 7. `src/components/LogCollectionView.tsx`
 
 - **에이전트 방식 제거**: `agentType`, `agentHost`, `collectorAgent`, `sourcePath` 필드와 UI를 사용하지 않는다.
-- `LogCollectorConfig`를 로그 포맷 프로필로 유지: `vendor`, `fileFormat`, `targetAssetId`, `samplePayload`, `parserNoteKo`
+- `LogCollectorConfig`를 로그 포맷 프로필로 유지: `vendor`, `fileFormat`, `samplePayload`, `parserNoteKo`
+- 대상 자산은 로그의 `src/dst IP`, 포트, 호스트명에서 도출하고 고정 자산 선택 UI는 두지 않는다.
 - 지원 포맷: `auto`, `syslog`, `cef`, `leef`, `json`, `csv`, `clf`, `welf`, `gelf`, `kv`
 - 로그 파일 업로드 → 확장자/첫 줄 기반 포맷 자동 감지 → `/api/analyze-logs` 분석
 - 자산 중요도 가중치 슬라이더(`1.00x~2.00x`) 추가
 - 사이드바 가중치와 실시간 동기화(`onUpdateAssetWeight`)
-- 로그 소스별 대상 자산의 가중치를 배지로 표시
+- 도출된 자산에 대해서만 중요도 가중치 슬라이더를 노출하고, 업로드 전에는 빈 상태를 표시
 - 기존 로그 소스 CRUD/배치 이력 동작 유지
 
 ### 8. `src/App.tsx`

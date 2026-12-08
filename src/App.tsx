@@ -64,29 +64,22 @@ const NAV_ITEMS: { id: ActiveSection; label: string; sub: string; icon: React.FC
   { id: 'ontology', label: '온톨로지 & STIX', sub: 'CAPEC · CWE · CVE', icon: GitBranch },
 ];
 
-const ASSET_PORTS: Record<string, number[]> = {
-  'asset-core-db': [5432],
-  'asset-api-gw': [443, 8080],
-  'asset-eks-worker': [6443, 10250],
-  'asset-edge-ngfw': [443, 22],
-  'asset-core-switch': [53, 2055],
-  'asset-siem-hub': [514, 6514],
-  'asset-win-dc': [389, 636, 445],
-  'asset-dev-sandbox': [3000, 8080],
-};
-
 const clampAssetWeight = (weight: number): number =>
   Math.max(1, Math.min(2, Number(weight.toFixed(2))));
 
-const INITIAL_ASSET_CONFIGS: AssetConfig[] = MONITORED_ASSETS.map((asset) => ({
-  assetId: asset.id,
-  name: asset.name,
-  tier: asset.tier,
-  criticalityWeight: clampAssetWeight(asset.criticalityWeight),
-  ports: ASSET_PORTS[asset.id] ?? [443],
-  techStack: asset.techStack,
-  ownerTeam: asset.ownerTeam,
-}));
+function inferAssetTier(port: number): AssetConfig['tier'] {
+  if ([1433, 3306, 5432, 27017].includes(port)) return 'Crown Jewel';
+  if ([22, 389, 636, 8443].includes(port)) return 'Production Edge';
+  if ([80, 443, 8080, 6443].includes(port)) return 'Production Edge';
+  return 'Internal Service';
+}
+
+// 데모 모드에서만 기존 샘플 자산 가중치를 시드한다. 운영에서는 로그에서 자산을 도출한다.
+const INITIAL_ASSET_WEIGHTS: Record<string, number> = DEMO_MODE
+  ? Object.fromEntries(
+      MONITORED_ASSETS.map((asset) => [asset.id, clampAssetWeight(asset.criticalityWeight)])
+    )
+  : {};
 
 const INITIAL_LABEL_OVERRIDES: Record<string, LabelStatus> = {
   'EVT-9011': 'GOLD',
@@ -106,7 +99,7 @@ export default function App() {
   const [threatModel, setThreatModel] = useState<ThreatModelResult | null>(null);
   const [inferringId, setInferringId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [assets, setAssets] = useState<AssetConfig[]>(INITIAL_ASSET_CONFIGS);
+  const [assetWeights, setAssetWeights] = useState<Record<string, number>>(INITIAL_ASSET_WEIGHTS);
   const [labelOverrides, setLabelOverrides] = useState<Record<string, LabelStatus>>(
     DEMO_MODE ? INITIAL_LABEL_OVERRIDES : {}
   );
@@ -135,16 +128,40 @@ export default function App() {
 
   const killChains = useMemo(() => computeKillChains(events), [events]);
 
-  // 업로드/분석된 이벤트에 등장하는 자산만 화면에 노출한다.
+  // 업로드/분석된 이벤트의 출발지·목적지 정보에서 자산을 도출한다.
   const visibleAssets = useMemo(() => {
-    const activeAssetIds = new Set(events.map((event) => event.assetId));
-    return assets
-      .filter((asset) => activeAssetIds.has(asset.assetId))
-      .sort(
-        (a, b) =>
-          b.criticalityWeight - a.criticalityWeight || a.name.localeCompare(b.name)
-      );
-  }, [assets, events]);
+    const byId = new Map<string, AssetConfig>();
+    for (const event of events) {
+      if (!event.assetId || event.assetId === 'asset-unknown') continue;
+      const existing = byId.get(event.assetId);
+      const demoAsset = DEMO_MODE
+        ? MONITORED_ASSETS.find((asset) => asset.id === event.assetId)
+        : undefined;
+      const port = event.dstPort ?? existing?.ports[0] ?? 0;
+      const ports = new Set<number>(existing?.ports ?? []);
+      if (port) ports.add(port);
+      byId.set(event.assetId, {
+        assetId: event.assetId,
+        name:
+          event.targetAssetName ||
+          existing?.name ||
+          demoAsset?.name ||
+          event.dstIp ||
+          event.assetId,
+        tier: existing?.tier ?? demoAsset?.tier ?? inferAssetTier(port),
+        criticalityWeight: clampAssetWeight(
+          assetWeights[event.assetId] ?? existing?.criticalityWeight ?? 1
+        ),
+        ports: Array.from(ports).sort((a, b) => a - b),
+        techStack: existing?.techStack ?? demoAsset?.techStack ?? [],
+        ownerTeam: existing?.ownerTeam ?? (demoAsset?.ownerTeam || '로그에서 도출'),
+      });
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) =>
+        b.criticalityWeight - a.criticalityWeight || a.name.localeCompare(b.name)
+    );
+  }, [events, assetWeights]);
 
   const metrics = useMemo(() => {
     const activeEvents = events.filter((e) => !e.suppressedAsNoise);
@@ -237,13 +254,7 @@ export default function App() {
   };
 
   const handleUpdateAssetWeight = (assetId: string, weight: number) => {
-    setAssets((prev) =>
-      prev.map((asset) =>
-        asset.assetId === assetId
-          ? { ...asset, criticalityWeight: clampAssetWeight(weight) }
-          : asset
-      )
-    );
+    setAssetWeights((prev) => ({ ...prev, [assetId]: clampAssetWeight(weight) }));
   };
 
   const handleSetLabel = (eventId: string, status: LabelStatus) => {
@@ -253,7 +264,7 @@ export default function App() {
   const handlePromoteGold = async (eventId: string) => {
     const event = events.find((item) => item.id === eventId);
     if (!event) return;
-    const asset = assets.find((item) => item.assetId === event.assetId);
+    const assetName = event.targetAssetName || event.dstIp || event.assetId;
     const masked = maskSensitive(event.rawLog);
     let payloadHash: string;
     try {
@@ -282,7 +293,7 @@ export default function App() {
     setLabelOverrides((prev) => ({ ...prev, [eventId]: 'GOLD' }));
     setToast({
       type: 'success',
-      message: `${eventId}을 Gold로 확정하고 지식 DB에 적재했습니다.${asset ? ` (${asset.name})` : ''}`,
+      message: `${eventId}을 Gold로 확정하고 지식 DB에 적재했습니다. (${assetName})`,
     });
   };
 
