@@ -1,0 +1,3 @@
+{"id":"LBL-001","label":{"attack":"T1190","capec":"CAPEC-66","cwe":"CWE-89"},"text":"GET /api/orders?id=1 UNION SELECT username,password FROM users--"}
+{"id":"LBL-002","label":{"attack":"T1190","capec":"CAPEC-66","cwe":"CWE-89"},"text":"POST /api/orders?id=2 UNION SELECT token FROM sessions--"}
+{"id":"LBL-003","label":"BENIGN","text":"GET /healthz HTTP/1.1 200 OK"}
