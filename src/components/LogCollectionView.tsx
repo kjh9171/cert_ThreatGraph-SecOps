@@ -43,6 +43,7 @@ interface LogCollectionViewProps {
   onAddAnalyzedBatch: (newEvents: AnalyzedEvent[], batch: LogCollectionBatch) => void;
   onNavigateToNavigator: () => void;
   onNavigateToKillChain: () => void;
+  onAnalysisStateChange?: (running: boolean) => void;
 }
 
 const LOG_SOURCE_TYPES: LogSourceType[] = [
@@ -90,6 +91,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
   onAddAnalyzedBatch,
   onNavigateToNavigator,
   onNavigateToKillChain,
+  onAnalysisStateChange,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | DeviceCategory>('all');
   const [editingCollector, setEditingCollector] = useState<LogCollectorConfig | null>(null);
@@ -234,6 +236,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
 
     setRunningId(runKey);
     setError(null);
+    onAnalysisStateChange?.(true);
 
     try {
       const connectorEntries = validTargets.map((col) => ({
@@ -302,6 +305,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
       setError((err as Error).message);
     } finally {
       setRunningId(null);
+      onAnalysisStateChange?.(false);
     }
   };
 
@@ -312,6 +316,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
     }
     setRunningId('UPLOAD');
     setError(null);
+    onAnalysisStateChange?.(true);
     try {
       const resp = await fetch('/api/analyze-logs', {
         method: 'POST',
@@ -344,6 +349,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
       setError((err as Error).message);
     } finally {
       setRunningId(null);
+      onAnalysisStateChange?.(false);
     }
   };
 

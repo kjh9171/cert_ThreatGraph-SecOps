@@ -148,6 +148,11 @@ export const DataLabelingKBView: React.FC<DataLabelingKBViewProps> = ({
             </p>
           </div>
         </div>
+        {assets.length === 0 && (
+          <div className="rounded-lg border border-dashed border-slate-200 px-3 py-6 text-center text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            분석된 로그의 자산이 없습니다. 로그 파일을 업로드하면 해당 자산의 중요도 가중치를 조정할 수 있습니다.
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           {assets.map((asset) => (
             <div key={asset.assetId} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">

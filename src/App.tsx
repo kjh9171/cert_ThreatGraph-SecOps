@@ -5,6 +5,7 @@ import {
   Database,
   GitBranch,
   Grid,
+  Loader2,
   MessageSquare,
   Moon,
   Shield,
@@ -110,6 +111,7 @@ export default function App() {
     DEMO_MODE ? INITIAL_LABEL_OVERRIDES : {}
   );
   const [kbRecords, setKbRecords] = useState<CustomKnowledgeRecord[]>([]);
+  const [isAnalyzingLogs, setIsAnalyzingLogs] = useState(false);
   const [isContactOpen, setIsContactOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
 
@@ -133,6 +135,17 @@ export default function App() {
 
   const killChains = useMemo(() => computeKillChains(events), [events]);
 
+  // 업로드/분석된 이벤트에 등장하는 자산만 화면에 노출한다.
+  const visibleAssets = useMemo(() => {
+    const activeAssetIds = new Set(events.map((event) => event.assetId));
+    return assets
+      .filter((asset) => activeAssetIds.has(asset.assetId))
+      .sort(
+        (a, b) =>
+          b.criticalityWeight - a.criticalityWeight || a.name.localeCompare(b.name)
+      );
+  }, [assets, events]);
+
   const metrics = useMemo(() => {
     const activeEvents = events.filter((e) => !e.suppressedAsNoise);
     const suppressedEvents = events.filter((e) => e.suppressedAsNoise);
@@ -152,9 +165,9 @@ export default function App() {
       mappingCoveragePct,
       officialCount,
       llmCount,
-      monitoredAssetsCount: MONITORED_ASSETS.length,
+      monitoredAssetsCount: visibleAssets.length,
     };
-  }, [events, killChains, techniques]);
+  }, [events, killChains, techniques, visibleAssets.length]);
 
   const handleInferMapping = async (techniqueId: string) => {
     setInferringId(techniqueId);
@@ -313,24 +326,39 @@ export default function App() {
           })}
         </nav>
 
-        {/* Monitored Assets Summary */}
+        {/* Analyzed Assets Summary */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            관제 자산 중요도 가중치
+          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            <span>관제 자산 중요도 가중치</span>
+            <span className="font-mono tabular-nums">{visibleAssets.length}</span>
           </div>
-          <div className="space-y-1.5">
-            {assets.slice(0, 4).map((asset) => (
-              <div
-                key={asset.assetId}
-                className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300"
-              >
-                <span className="truncate font-mono">{asset.name}</span>
-                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-                  {asset.criticalityWeight.toFixed(2)}x
-                </span>
+          {isAnalyzingLogs && (
+            <div className="flex items-center gap-1.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              로그 분석 중...
+            </div>
+          )}
+          {visibleAssets.length > 0 ? (
+            <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+              {visibleAssets.map((asset) => (
+                <div
+                  key={asset.assetId}
+                  className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300"
+                >
+                  <span className="truncate font-mono">{asset.name}</span>
+                  <span className="shrink-0 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {asset.criticalityWeight.toFixed(2)}x
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            !isAnalyzingLogs && (
+              <div className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                로그 파일을 업로드하면 분석에 사용된 자산이 표시됩니다.
               </div>
-            ))}
-          </div>
+            )
+          )}
         </div>
       </aside>
 
@@ -525,13 +553,14 @@ export default function App() {
               onAddAnalyzedBatch={handleAddAnalyzedBatch}
               onNavigateToNavigator={() => setActiveSection('navigator')}
               onNavigateToKillChain={() => setActiveSection('detection')}
+              onAnalysisStateChange={setIsAnalyzingLogs}
             />
           )}
 
           {activeSection === 'log-analysis' && (
             <LogAnalysisView
               events={events}
-              assets={assets}
+              assets={visibleAssets}
               labelOverrides={labelOverrides}
               onPromoteGold={handlePromoteGold}
               onNavigateToLabeling={() => setActiveSection('data-labeling')}
@@ -541,7 +570,7 @@ export default function App() {
           {activeSection === 'data-labeling' && (
             <DataLabelingKBView
               events={events}
-              assets={assets}
+              assets={visibleAssets}
               labelOverrides={labelOverrides}
               kbRecords={kbRecords}
               onUpdateAssetWeight={handleUpdateAssetWeight}
