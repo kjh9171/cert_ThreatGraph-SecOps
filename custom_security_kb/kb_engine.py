@@ -14,7 +14,7 @@ ThreatGraph SecOps 데이터 라벨링 워크벤치에서 확정된 Gold/Benign 
 
 호환성
 ------
-기�� ``CustomSecurityKB`` 공개 API(``ingest_gold_jsonl``, ``search_similar``,
+기존 ``CustomSecurityKB`` 공개 API(``ingest_gold_jsonl``, ``search_similar``,
 ``generate_sigma_drafts``, ``export_stix_bundle``)의 시그니처를 유지한다.
 """
 

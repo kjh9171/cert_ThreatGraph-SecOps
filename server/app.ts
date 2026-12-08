@@ -13,8 +13,10 @@ import type {
   AnalyzedEvent,
   DeviceCategory,
   LogCollectionBatch,
+  LogFormat,
   LogSourceType,
 } from '../src/types/security.ts';
+import { maskPII } from './utils/piiMasker.ts';
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
 
@@ -45,6 +47,118 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
     return { status: 429, message: 'Gemini API 요청 한도를 초과했습니다. 잠시 후 다시 시도하세요.' };
   }
   return { status: 500, message: `분석 엔진 오류: ${msg}` };
+}
+
+interface LineClassification {
+  lineIndex: number;
+  attackId: string;
+  tacticId: string;
+  capecId: string;
+  cweId: string;
+  confidence: number;
+  baseSeverityScore: number;
+  isBlockedOrSingleScan: boolean;
+  reasoningKo: string;
+}
+
+/**
+ * GEMINI_API_KEY가 없거나 Gemini 호출이 실패할 때 사용하는 결정론적 폴백.
+ * Sigma 사전매칭이 없는 라인에 대해서만 최소 시그니처로 분류한다.
+ */
+function heuristicClassify(line: string, lineIndex: number): LineClassification {
+  const rules: Array<Omit<LineClassification, 'lineIndex' | 'isBlockedOrSingleScan'> & { pattern: RegExp }> = [
+    {
+      pattern: /union\s+select|or\s+['"]?1['"]?\s*=\s*['"]?1|sleep\s*\(|benchmark\s*\(/i,
+      attackId: 'T1190',
+      tacticId: 'TA0001',
+      capecId: 'CAPEC-66',
+      cweId: 'CWE-89',
+      confidence: 88,
+      baseSeverityScore: 8.5,
+      reasoningKo: 'SQL 삽입 시그니처(UNION SELECT/OR 1=1/시간 지연)가 탐지되어 공개 웹 취약점 악용으로 분류됨.',
+    },
+    {
+      pattern: /<script|onerror\s*=|onload\s*=|javascript:/i,
+      attackId: 'T1059.007',
+      tacticId: 'TA0002',
+      capecId: 'CAPEC-63',
+      cweId: 'CWE-79',
+      confidence: 82,
+      baseSeverityScore: 6.5,
+      reasoningKo: '스크립트/이벤트 핸들러 페이로드가 탐지되어 교차 사이트 스크립팅으로 분류됨.',
+    },
+    {
+      pattern: /(?:\.\.\/){2,}|etc\/passwd|etc\/shadow/i,
+      attackId: 'T1083',
+      tacticId: 'TA0007',
+      capecId: 'CAPEC-126',
+      cweId: 'CWE-22',
+      confidence: 85,
+      baseSeverityScore: 7.0,
+      reasoningKo: '상위 디렉터리 탈출/민감 파일 경로가 탐지되어 경로 순회로 분류됨.',
+    },
+    {
+      pattern: /169\.254\.169\.254|localhost|127\.0\.0\.1|gopher:\/\//i,
+      attackId: 'T1190',
+      tacticId: 'TA0001',
+      capecId: 'CAPEC-664',
+      cweId: 'CWE-918',
+      confidence: 88,
+      baseSeverityScore: 8.0,
+      reasoningKo: '내부/메타데이터 엔드포인트 접근이 탐지되어 서버측 요청 위조(SSRF)로 분류됨.',
+    },
+    {
+      pattern: /;\s*(curl|wget|sh|bash)|\|\s*sh\b|\$\(/i,
+      attackId: 'T1059',
+      tacticId: 'TA0002',
+      capecId: 'CAPEC-88',
+      cweId: 'CWE-78',
+      confidence: 90,
+      baseSeverityScore: 9.0,
+      reasoningKo: '셸 파이프/명령 치환 패턴이 탐지되어 OS 명령 주입으로 분류됨.',
+    },
+    {
+      pattern: /failed password|authentication failure|invalid user/i,
+      attackId: 'T1110',
+      tacticId: 'TA0006',
+      capecId: 'CAPEC-49',
+      cweId: 'CWE-307',
+      confidence: 80,
+      baseSeverityScore: 6.5,
+      reasoningKo: '반복 인증 실패 로그가 탐지되어 무차별 대입 공격으로 분류됨.',
+    },
+    {
+      pattern: /nmap|masscan|port\s*scan|connection refused/i,
+      attackId: 'T1046',
+      tacticId: 'TA0007',
+      capecId: 'CAPEC-300',
+      cweId: 'CWE-200',
+      confidence: 70,
+      baseSeverityScore: 5.0,
+      reasoningKo: '스캐너/연결 거부 패턴이 탐지되어 네트워크 서비스 탐색으로 분류됨.',
+    },
+  ];
+  for (const rule of rules) {
+    if (rule.pattern.test(line)) {
+      const { pattern: _pattern, ...classification } = rule;
+      return {
+        ...classification,
+        lineIndex,
+        isBlockedOrSingleScan: /403|404|blocked|denied/i.test(line),
+      };
+    }
+  }
+  return {
+    lineIndex,
+    attackId: 'T1595',
+    tacticId: 'TA0043',
+    capecId: 'CAPEC-300',
+    cweId: 'CWE-200',
+    confidence: 35,
+    baseSeverityScore: 3.0,
+    isBlockedOrSingleScan: true,
+    reasoningKo: '시그니처 미매칭: 정찰/스캐닝 기본 매핑으로 표시하며 분석가 검토가 필요함.',
+  };
 }
 
 /**
@@ -83,15 +197,23 @@ export function createApiApp(): Express {
       const validCapecs = CAPEC_PATTERNS.map((c) => `${c.id}:${c.name}`).join(', ');
       const validCwes = CWE_WEAKNESSES.map((w) => `${w.id}:${w.nameKo}`).join(', ');
 
+      // 외부 LLM 전송 전 PII 마스킹 (원문은 프롬프트에 포함하지 않는다)
+      const safeServiceName = maskPII(serviceName || 'Target Cloud Service');
+      const safeTechStack = (techStack || []).map((item) => maskPII(item)).join(', ') || '미지정';
+      const safeComplianceTarget = maskPII(
+        complianceTarget || 'OWASP ASVS / DevSecOps Standard'
+      );
+      const safeArchitectureText = maskPII(architectureText);
+
       const prompt = `
 당신은 MITRE ATT&CK, CAPEC, CWE 및 DevSecOps 아키텍처 보안 전문가입니다.
 다음 서비스 아키텍처와 기술 스택을 분석하여 "공격자가 어떤 목표(ATT&CK)를 위해 어떤 구체적인 약점(CAPEC/CWE)을 파고드는가"에 대한 End-to-End 위협 모델링 결과를 JSON으로 생성하세요.
 
-[서비스명]: ${serviceName || 'Target Cloud Service'}
-[기술 스택]: ${(techStack || []).join(', ') || '미지정'}
-[규제/보안 기준]: ${complianceTarget || 'OWASP ASVS / DevSecOps Standard'}
+[서비스명]: ${safeServiceName}
+[기술 스택]: ${safeTechStack}
+[규제/보안 기준]: ${safeComplianceTarget}
 [아키텍처 설명]:
-${architectureText}
+${safeArchitectureText}
 
 [참조 온톨로지 카탈로그 (가능하면 아래 공식 ID를 우선 사용하고, 실제 공격 체인에 맞게 매핑하세요)]:
 - Tactics: ${validTactics}
@@ -191,55 +313,80 @@ ${architectureText}
         assetId?: string;
         sourceIp?: string;
         collectionMode?: 'realtime' | 'batch-upload' | 'period-pull';
-        fileFormat?: 'auto' | 'syslog' | 'cef' | 'json' | 'csv';
+        fileFormat?: LogFormat;
         periodStart?: string;
         periodEnd?: string;
         batchName?: string;
         existingFrequency?: number;
         connectorEntries?: Array<{
           connectorId: string;
-          collectorAgent: string;
-          sourcePath: string;
+          vendor?: string;
           sourceType: LogSourceType;
           deviceCategory: DeviceCategory;
           targetAssetId: string;
-          fileFormat: 'auto' | 'syslog' | 'cef' | 'json' | 'csv';
+          fileFormat: LogFormat;
           rawLogs: string;
         }>;
       };
 
+      const flattenJsonRecord = (item: Record<string, unknown>): string =>
+        [
+          item.timestamp || item.time || item['@timestamp'],
+          item.device || item.host || item.logger,
+          item.src_ip || item.sourceIp || item.src,
+          item.dst_ip || item.destinationIp || item.dst,
+          item.dst_port || item.destinationPort || item.port,
+          item.message || item.msg || item.short_message || JSON.stringify(item),
+        ]
+          .filter(Boolean)
+          .join(' ');
+
       const parseFormatLines = (text: string, fmt: string): string[] => {
         const trimmed = text.trim();
         if (!trimmed) return [];
-        if ((fmt === 'json' || (fmt === 'auto' && trimmed.startsWith('['))) && trimmed.startsWith('[')) {
+        const jsonLike =
+          fmt === 'json' ||
+          fmt === 'gelf' ||
+          (fmt === 'auto' && (trimmed.startsWith('[') || trimmed.startsWith('{')));
+        if (jsonLike && trimmed.startsWith('[')) {
           try {
-            const arr = JSON.parse(trimmed) as Array<Record<string, unknown>>;
+            const arr = JSON.parse(trimmed) as Array<Record<string, unknown> | string>;
             if (Array.isArray(arr)) {
               return arr.map((item) =>
-                typeof item === 'string'
-                  ? item
-                  : [item.timestamp || item.time || item['@timestamp'], item.device || item.host, item.src_ip || item.sourceIp, item.message || item.msg || JSON.stringify(item)]
-                      .filter(Boolean)
-                      .join(' ')
+                typeof item === 'string' ? item : flattenJsonRecord(item)
               );
             }
           } catch {
-            return trimmed.split('\n').map((l) => l.trim()).filter(Boolean);
+            // 배열 파싱 실패 시 라인 단위로 폴백한다.
           }
+        }
+        if (jsonLike) {
+          return trimmed
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) => {
+              if (!line.startsWith('{')) return line;
+              try {
+                return flattenJsonRecord(JSON.parse(line) as Record<string, unknown>);
+              } catch {
+                return line;
+              }
+            });
         }
         if (fmt === 'csv' || (fmt === 'auto' && /^timestamp[,;]/i.test(trimmed))) {
           const csvLines = trimmed.split('\n').map((l) => l.trim()).filter(Boolean);
           const startIdx = /^timestamp|^time|^date/i.test(csvLines[0] || '') ? 1 : 0;
           return csvLines.slice(startIdx).map((row) => row.replace(/,/g, ' '));
         }
+        // syslog / cef / leef / clf / welf / kv 는 라인 단위로 LLM 정규화에 전달한다.
         return trimmed.split('\n').map((l) => l.trim()).filter(Boolean);
       };
 
       interface RawItemWithConfig {
         line: string;
         connectorId?: string;
-        collectorAgent?: string;
-        sourcePath?: string;
+        vendor?: string;
         forcedSourceType?: LogSourceType | 'auto-heterogeneous';
         forcedDeviceCategory?: DeviceCategory;
         forcedAssetId?: string;
@@ -254,8 +401,7 @@ ${architectureText}
             rawItems.push({
               line,
               connectorId: entry.connectorId,
-              collectorAgent: entry.collectorAgent,
-              sourcePath: entry.sourcePath,
+              vendor: entry.vendor,
               forcedSourceType: entry.sourceType,
               forcedDeviceCategory: entry.deviceCategory,
               forcedAssetId: entry.targetAssetId,
@@ -280,6 +426,9 @@ ${architectureText}
         return;
       }
 
+      // 외부 LLM 및 UI로 전달되는 모든 로그 라인의 PII를 먼저 마스킹한다.
+      rawItems = rawItems.map((item) => ({ ...item, line: maskPII(item.line) }));
+
       // Line-level heterogeneous routing + deterministic Sigma match
       const preparedLines = rawItems.map((rawItem) => {
         const inferred = inferHeterogeneousSource(rawItem.line, rawItem.forcedSourceType ?? sourceType);
@@ -302,8 +451,7 @@ ${architectureText}
         return {
           line: rawItem.line,
           connectorId: rawItem.connectorId,
-          collectorAgent: rawItem.collectorAgent,
-          sourcePath: rawItem.sourcePath,
+          vendor: rawItem.vendor,
           inferred: {
             ...inferred,
             deviceCategory: rawItem.forcedDeviceCategory ?? inferred.deviceCategory,
@@ -313,7 +461,12 @@ ${architectureText}
         };
       });
 
-      const ai = getGeminiClient();
+      let ai: GoogleGenAI | null = null;
+      try {
+        ai = getGeminiClient();
+      } catch {
+        ai = null;
+      }
       const catalogRef = ATTACK_TECHNIQUES.map((t) => `${t.id}(${t.tacticId}): ${t.name}`).join('; ');
       const capecRef = CAPEC_PATTERNS.map((c) => `${c.id}(${c.cweIds.join(',')}): ${c.name}`).join('; ');
 
@@ -330,7 +483,7 @@ ${preparedLines
   .map(
     (item, i) =>
       `${i + 1}. [장비분류: ${item.inferred.deviceCategory} / ${item.inferred.deviceVendor}]${
-        item.collectorAgent ? ` [수집 에이전트: ${item.collectorAgent} · 경로: ${item.sourcePath}]` : ''
+        item.vendor ? ` [제조사/장비: ${item.vendor}]` : ''
       } [자산: ${item.asset.name}(${item.asset.criticalityWeight}x)] [Sigma 사전매칭: ${
         item.sigmaRule ? `${item.sigmaRule.id} -> ${item.sigmaRule.attackId}/${item.sigmaRule.capecId}` : '없음(LLM 시맨틱 분류 필요)'
       }] ${item.line}`
@@ -338,43 +491,64 @@ ${preparedLines
   .join('\n')}
 `;
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                lineIndex: { type: Type.INTEGER },
-                attackId: { type: Type.STRING },
-                tacticId: { type: Type.STRING },
-                capecId: { type: Type.STRING },
-                cweId: { type: Type.STRING },
-                confidence: { type: Type.INTEGER },
-                baseSeverityScore: { type: Type.NUMBER },
-                isBlockedOrSingleScan: { type: Type.BOOLEAN },
-                reasoningKo: { type: Type.STRING },
+      let llmResults: LineClassification[] = [];
+      let usedFallback = false;
+      if (ai) {
+        try {
+          const response = await ai.models.generateContent({
+            model: GEMINI_MODEL,
+            contents: prompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    lineIndex: { type: Type.INTEGER },
+                    attackId: { type: Type.STRING },
+                    tacticId: { type: Type.STRING },
+                    capecId: { type: Type.STRING },
+                    cweId: { type: Type.STRING },
+                    confidence: { type: Type.INTEGER },
+                    baseSeverityScore: { type: Type.NUMBER },
+                    isBlockedOrSingleScan: { type: Type.BOOLEAN },
+                    reasoningKo: { type: Type.STRING },
+                  },
+                },
               },
             },
-          },
-        },
-      });
+          });
+          llmResults = JSON.parse((response.text ?? '[]').trim()) as LineClassification[];
+        } catch (err) {
+          console.error('[analyze-logs] Gemini 분석 실패, Sigma/로컬 폴백으로 전환:', err);
+        }
+      }
 
-      const llmResults = JSON.parse((response.text ?? '[]').trim()) as Array<{
-        lineIndex: number;
-        attackId: string;
-        tacticId: string;
-        capecId: string;
-        cweId: string;
-        confidence: number;
-        baseSeverityScore: number;
-        isBlockedOrSingleScan: boolean;
-        reasoningKo: string;
-      }>;
+      if (llmResults.length === 0) {
+        usedFallback = true;
+        llmResults = preparedLines.map((item, idx) => {
+          const sigma = item.sigmaRule;
+          if (sigma) {
+            const tacticId =
+              ATTACK_TECHNIQUES.find((technique) => technique.id === sigma.attackId)?.tacticId ??
+              'TA0001';
+            return {
+              lineIndex: idx + 1,
+              attackId: sigma.attackId,
+              tacticId,
+              capecId: sigma.capecId,
+              cweId: sigma.cweId,
+              confidence: 92,
+              baseSeverityScore: 7.5,
+              isBlockedOrSingleScan: /403|404|blocked|denied/i.test(item.line),
+              reasoningKo: `Sigma 시그니처(${sigma.title}) 단독 매칭: Gemini 없이 로컬 룰로 분류함.`,
+            };
+          }
+          return heuristicClassify(item.line, idx + 1);
+        });
+      }
 
       const batchId = `BATCH-${Date.now().toString().slice(-5)}`;
       const uniqueTacticsInBatch = new Set(llmResults.map((r) => r.tacticId));
@@ -420,8 +594,6 @@ ${preparedLines
           collectionMode,
           ingestBatchId: batchId,
           connectorId: item.connectorId,
-          collectorAgent: item.collectorAgent,
-          sourcePath: item.sourcePath,
           assetId: item.asset.id,
           sourceIp: resolvedIp,
           rawLog: item.line,
@@ -466,7 +638,7 @@ ${preparedLines
         connectorSummary: connectorIds.length > 0 ? connectorIds.join(', ') : undefined,
       };
 
-      res.json({ events, batchSummary, isBatchKillChain });
+      res.json({ events, batchSummary, isBatchKillChain, usedFallback });
     } catch (err) {
       const { status, message } = formatGeminiError(err);
       res.status(status).json({ error: message });

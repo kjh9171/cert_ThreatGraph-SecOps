@@ -1,0 +1,60 @@
+{
+  "version": "1.0",
+  "description": "ThreatGraph SecOps 관제 자산 및 중요도 가중치(1.00x~2.00x)",
+  "assets": [
+    {
+      "asset_id": "asset-web-prod",
+      "name": "web-prod-01",
+      "tier": "Production Edge",
+      "criticality_weight": 1.6,
+      "ports": [80, 443],
+      "tech_stack": ["Nginx", "React 19"],
+      "owner_team": "Platform"
+    },
+    {
+      "asset_id": "asset-api-prod",
+      "name": "api-prod-01",
+      "tier": "Crown Jewel",
+      "criticality_weight": 2.0,
+      "ports": [443, 8080],
+      "tech_stack": ["Node.js", "Express 4"],
+      "owner_team": "Backend"
+    },
+    {
+      "asset_id": "asset-db-prod",
+      "name": "db-prod-01",
+      "tier": "Crown Jewel",
+      "criticality_weight": 1.9,
+      "ports": [5432],
+      "tech_stack": ["PostgreSQL 16"],
+      "owner_team": "DBA"
+    },
+    {
+      "asset_id": "asset-k8s-prod",
+      "name": "k8s-prod",
+      "tier": "Production Edge",
+      "criticality_weight": 1.5,
+      "ports": [6443, 10250],
+      "tech_stack": ["Kubernetes", "containerd"],
+      "owner_team": "SRE"
+    },
+    {
+      "asset_id": "asset-admin",
+      "name": "admin-gateway",
+      "tier": "Crown Jewel",
+      "criticality_weight": 1.8,
+      "ports": [22, 8443],
+      "tech_stack": ["Bastion", "OpenSSH"],
+      "owner_team": "Security"
+    },
+    {
+      "asset_id": "asset-staging",
+      "name": "staging-01",
+      "tier": "Dev/Staging",
+      "criticality_weight": 1.0,
+      "ports": [22, 8080],
+      "tech_stack": ["Node.js"],
+      "owner_team": "QA"
+    }
+  ]
+}

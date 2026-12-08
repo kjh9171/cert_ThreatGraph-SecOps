@@ -1,0 +1,3 @@
+CEF:0|ThreatGraph|WAF|1.0|SQLI-1001|SQL Injection Attempt|8|src=203.0.113.10 dst=10.0.0.10 dpt=443 request=GET /search?q=1 UNION SELECT username,password FROM users--
+CEF:0|ThreatGraph|WAF|1.0|XSS-1002|Cross-Site Scripting|6|src=198.51.100.7 dst=10.0.0.10 dpt=443 request=GET /comment?body=<svg onload=alert(1)>
+CEF:0|ThreatGraph|WAF|1.0|SSRF-1003|Server Side Request Forgery|8|src=192.0.2.44 dst=10.0.0.11 dpt=8080 request=GET /fetch?url=http://169.254.169.254/latest/meta-data/

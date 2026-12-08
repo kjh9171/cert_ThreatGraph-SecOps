@@ -1,0 +1,460 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowRight,
+  Clock3,
+  Database,
+  Filter,
+  Network,
+  ShieldCheck,
+  TrendingUp,
+} from 'lucide-react';
+import type { AnalyzedEvent, AssetConfig, LabelStatus } from '../types/security';
+import {
+  enrichEvents,
+  formatTimestamp,
+  labelBadgeClass,
+  severityLabel,
+} from '../lib/eventEnrichment';
+
+interface LogAnalysisViewProps {
+  events: AnalyzedEvent[];
+  assets: AssetConfig[];
+  labelOverrides: Record<string, LabelStatus>;
+  onPromoteGold: (eventId: string) => void;
+  onNavigateToLabeling: () => void;
+}
+
+const LABEL_FILTERS: Array<'ALL' | LabelStatus> = [
+  'ALL',
+  'GOLD',
+  'AI_PRELABELED',
+  'BENIGN',
+  'PENDING',
+];
+
+const LABEL_RANK: Record<LabelStatus, number> = {
+  GOLD: 4,
+  AI_PRELABELED: 3,
+  PENDING: 2,
+  BENIGN: 1,
+};
+
+interface TimeBucket {
+  key: string;
+  label: string;
+  total: number;
+  riskSum: number;
+}
+
+interface PortStat {
+  port: number;
+  count: number;
+  riskSum: number;
+  attackCount: number;
+}
+
+interface AttackFlow {
+  id: string;
+  srcIp: string;
+  assetName: string;
+  port: number;
+  attackId: string;
+  attackType: string;
+  capecId: string;
+  cweId: string;
+  labelStatus: LabelStatus;
+  maxRisk: number;
+  count: number;
+}
+
+export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
+  events,
+  assets,
+  labelOverrides,
+  onPromoteGold,
+  onNavigateToLabeling,
+}) => {
+  const [labelFilter, setLabelFilter] = useState<'ALL' | LabelStatus>('ALL');
+
+  const enriched = useMemo(
+    () => enrichEvents(events, assets, labelOverrides),
+    [events, assets, labelOverrides]
+  );
+
+  const filtered = useMemo(
+    () => (labelFilter === 'ALL' ? enriched : enriched.filter((event) => event.labelStatus === labelFilter)),
+    [enriched, labelFilter]
+  );
+
+  const labelCounts = useMemo(() => {
+    const counts: Record<'ALL' | LabelStatus, number> = {
+      ALL: enriched.length,
+      GOLD: 0,
+      AI_PRELABELED: 0,
+      BENIGN: 0,
+      PENDING: 0,
+    };
+    for (const event of enriched) counts[event.labelStatus] += 1;
+    return counts;
+  }, [enriched]);
+
+  const timeSeries = useMemo<TimeBucket[]>(() => {
+    const buckets = new Map<string, TimeBucket>();
+    for (const event of enriched) {
+      const date = new Date(event.timestamp);
+      if (Number.isNaN(date.getTime())) continue;
+      const key = date.toISOString().slice(0, 13);
+      const bucket = buckets.get(key) ?? {
+        key,
+        label: `${key.slice(5, 10)} ${key.slice(11, 13)}:00`,
+        total: 0,
+        riskSum: 0,
+      };
+      bucket.total += 1;
+      bucket.riskSum += event.riskScore;
+      buckets.set(key, bucket);
+    }
+    return Array.from(buckets.values()).sort((a, b) => a.key.localeCompare(b.key));
+  }, [enriched]);
+
+  const portStats = useMemo<PortStat[]>(() => {
+    const buckets = new Map<number, PortStat>();
+    for (const event of enriched) {
+      const bucket = buckets.get(event.dstPort) ?? {
+        port: event.dstPort,
+        count: 0,
+        riskSum: 0,
+        attackCount: 0,
+      };
+      bucket.count += 1;
+      bucket.riskSum += event.riskScore;
+      if (event.attackId) bucket.attackCount += 1;
+      buckets.set(event.dstPort, bucket);
+    }
+    return Array.from(buckets.values()).sort((a, b) => b.count - a.count || a.port - b.port);
+  }, [enriched]);
+
+  const flows = useMemo<AttackFlow[]>(() => {
+    const grouped = new Map<string, AttackFlow>();
+    for (const event of enriched) {
+      if (!event.attackId || event.labelStatus === 'BENIGN') continue;
+      const key = `${event.srcIp}|${event.dstAsset.assetId}|${event.dstPort}|${event.attackId}|${event.capecId}`;
+      const current = grouped.get(key);
+      if (!current) {
+        grouped.set(key, {
+          id: key,
+          srcIp: event.srcIp,
+          assetName: event.dstAsset.name,
+          port: event.dstPort,
+          attackId: event.attackId,
+          attackType: event.attackType,
+          capecId: event.capecId,
+          cweId: event.cweId,
+          labelStatus: event.labelStatus,
+          maxRisk: event.riskScore,
+          count: 1,
+        });
+      } else {
+        current.count += 1;
+        current.maxRisk = Math.max(current.maxRisk, event.riskScore);
+        if (LABEL_RANK[event.labelStatus] > LABEL_RANK[current.labelStatus]) {
+          current.labelStatus = event.labelStatus;
+        }
+      }
+    }
+    return Array.from(grouped.values())
+      .sort((a, b) => b.maxRisk - a.maxRisk || b.count - a.count)
+      .slice(0, 6);
+  }, [enriched]);
+
+  const maxBucket = Math.max(1, ...timeSeries.map((bucket) => bucket.total));
+  const maxPort = Math.max(1, ...portStats.map((stat) => stat.count));
+  const maxRisk = Math.max(0, ...enriched.map((event) => event.riskScore));
+  const goldCount = labelCounts.GOLD;
+  const tacticCount = new Set(enriched.map((event) => event.tacticId).filter(Boolean)).size;
+
+  return (
+    <div className="space-y-4">
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            로그 분석 &amp; 공격 흐름
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            수집 로그를 자산 중요도로 가중하고, 시계열·포트·5단계 공격 흐름·라벨 상태로 분석합니다.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onNavigateToLabeling}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+        >
+          <Database className="h-3.5 w-3.5" />
+          데이터 라벨링 &amp; 지식 DB
+        </button>
+      </section>
+
+      <section className="grid grid-cols-2 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        {[
+          { label: '분석 이벤트', value: `${enriched.length}건`, sub: `필터 ${filtered.length}건`, icon: Activity, tone: 'text-slate-900 dark:text-slate-100' },
+          { label: 'GOLD 라벨', value: `${goldCount}건`, sub: '지식 DB 적재 후보', icon: ShieldCheck, tone: 'text-emerald-700 dark:text-emerald-400' },
+          { label: '최고 위험도', value: maxRisk.toFixed(1), sub: '자산 가중 반영', icon: TrendingUp, tone: 'text-red-700 dark:text-red-400' },
+          { label: '탐지 전술', value: `${tacticCount}개`, sub: `공격 흐름 ${flows.length}건`, icon: Network, tone: 'text-blue-700 dark:text-blue-400' },
+        ].map((metric) => {
+          const Icon = metric.icon;
+          return (
+            <div key={metric.label} className="space-y-1 p-4">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <Icon className="h-3.5 w-3.5" />
+                {metric.label}
+              </div>
+              <div className={`font-mono text-2xl font-semibold tabular-nums ${metric.tone}`}>
+                {metric.value}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">{metric.sub}</div>
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 xl:grid-cols-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 xl:col-span-3">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">시간대별 시계열 추이</h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">1시간 버킷 · 이벤트 수</p>
+            </div>
+            <Clock3 className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="flex h-40 items-end gap-2 overflow-x-auto border-b border-slate-200 pb-1 dark:border-slate-800">
+            {timeSeries.map((bucket) => {
+              const height = Math.max(10, Math.round((bucket.total / maxBucket) * 130));
+              const avgRisk = bucket.total ? bucket.riskSum / bucket.total : 0;
+              return (
+                <div key={bucket.key} className="flex min-w-[44px] flex-1 flex-col items-center justify-end gap-1">
+                  <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                    {bucket.total}
+                  </span>
+                  <div
+                    className="w-full rounded-t bg-blue-500/80 transition-all hover:bg-blue-600 dark:bg-blue-400/70 dark:hover:bg-blue-300"
+                    style={{ height }}
+                    title={`${bucket.label} · ${bucket.total}건 · 평균 위험 ${avgRisk.toFixed(1)}`}
+                  />
+                  <span className="whitespace-nowrap text-[9px] text-slate-500 dark:text-slate-400">
+                    {bucket.label}
+                  </span>
+                </div>
+              );
+            })}
+            {timeSeries.length === 0 && (
+              <div className="pb-6 text-xs text-slate-500 dark:text-slate-400">시계열로 표시할 이벤트가 없습니다.</div>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 xl:col-span-2">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">목적지 포트 분포</h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">443 · 5432 · 8080 · 22 포함</p>
+            </div>
+            <Network className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="space-y-2.5">
+            {portStats.map((stat) => (
+              <div key={stat.port} className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-mono text-slate-700 dark:text-slate-300">:{stat.port}</span>
+                  <span className="tabular-nums text-slate-500 dark:text-slate-400">
+                    {stat.count}건 · 평균 {(stat.riskSum / stat.count).toFixed(1)}
+                  </span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-cyan-500 dark:bg-cyan-400"
+                    style={{ width: `${Math.max(6, (stat.count / maxPort) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+            {portStats.length === 0 && (
+              <div className="text-xs text-slate-500 dark:text-slate-400">포트 정보가 없습니다.</div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">5단계 공격 흐름</h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Src IP → Dst Asset:Port → ATT&amp;CK → CAPEC → CWE
+            </p>
+          </div>
+          <Activity className="h-4 w-4 text-slate-400" />
+        </div>
+        <div className="flex gap-3 overflow-x-auto pb-1">
+          {flows.map((flow) => {
+            const severity = severityLabel(flow.maxRisk);
+            return (
+              <article
+                key={flow.id}
+                className="min-w-[520px] flex-1 rounded-lg border border-slate-200 p-3 dark:border-slate-800"
+              >
+                <header className="mb-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {flow.attackType}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {flow.count}건 · 최고 위험 {flow.maxRisk.toFixed(1)}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${severity.className}`}>
+                      {severity.label}
+                    </span>
+                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${labelBadgeClass(flow.labelStatus)}`}>
+                      {flow.labelStatus}
+                    </span>
+                  </div>
+                </header>
+                <div className="flex items-stretch gap-1">
+                  {[
+                    { label: '출발지 IP', value: flow.srcIp },
+                    { label: '목적지 자산:포트', value: `${flow.assetName}:${flow.port}` },
+                    { label: 'ATT&CK', value: flow.attackId },
+                    { label: 'CAPEC', value: flow.capecId || '-' },
+                    { label: 'CWE', value: flow.cweId || '-' },
+                  ].map((step, index, steps) => (
+                    <React.Fragment key={step.label}>
+                      <div className="min-w-0 flex-1 rounded border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60">
+                        <div className="text-[9px] text-slate-500 dark:text-slate-400">{step.label}</div>
+                        <div className="mt-0.5 break-all font-mono text-[10px] font-medium text-slate-800 dark:text-slate-200">
+                          {step.value}
+                        </div>
+                      </div>
+                      {index < steps.length - 1 && (
+                        <ArrowRight className="h-3 w-3 shrink-0 self-center text-slate-400" />
+                      )}
+                    </React.Fragment>
+                  ))}
+                </div>
+              </article>
+            );
+          })}
+          {flows.length === 0 && (
+            <div className="text-xs text-slate-500 dark:text-slate-400">공격 매핑이 있는 흐름이 없습니다.</div>
+          )}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-2 border-b border-slate-200 p-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">수집 로그 &amp; 데이터 라벨</h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              각 이벤트에 공격 유형과 라벨 상태를 적용했습니다. Gold 확정 시 지식 DB로 축적됩니다.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 overflow-x-auto">
+            <Filter className="mr-1 h-3.5 w-3.5 shrink-0 text-slate-400" />
+            {LABEL_FILTERS.map((filter) => (
+              <button
+                key={filter}
+                type="button"
+                onClick={() => setLabelFilter(filter)}
+                className={`whitespace-nowrap rounded px-2 py-1 text-[10px] font-semibold ${
+                  labelFilter === filter
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                {filter} {labelCounts[filter]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[980px] text-left text-xs">
+            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+              <tr>
+                <th className="px-3 py-2 font-semibold">시간</th>
+                <th className="px-3 py-2 font-semibold">출발지</th>
+                <th className="px-3 py-2 font-semibold">자산:포트</th>
+                <th className="px-3 py-2 font-semibold">공격 유형</th>
+                <th className="px-3 py-2 font-semibold">ATT&amp;CK / CAPEC / CWE</th>
+                <th className="px-3 py-2 font-semibold">라벨</th>
+                <th className="px-3 py-2 text-right font-semibold">위험도</th>
+                <th className="px-3 py-2 text-right font-semibold">액션</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {filtered.map((event) => {
+                const severity = severityLabel(event.riskScore);
+                return (
+                  <tr key={event.id} className="align-top hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {formatTimestamp(event.timestamp)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-slate-700 dark:text-slate-300">
+                      {event.srcIp}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                        {event.dstAsset.name}
+                      </div>
+                      <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        :{event.dstPort} · {event.assetWeight.toFixed(2)}x
+                      </div>
+                    </td>
+                    <td className="max-w-[260px] px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                        {event.attackType}
+                      </div>
+                      <code className="mt-0.5 block truncate text-[10px] text-slate-500 dark:text-slate-400" title={event.rawLogMasked}>
+                        {event.rawLogMasked}
+                      </code>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                      {event.attackId || '-'} / {event.capecId || '-'} / {event.cweId || '-'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <span className={`inline-flex rounded border px-1.5 py-0.5 text-[9px] font-semibold ${labelBadgeClass(event.labelStatus)}`}>
+                        {event.labelStatus}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right">
+                      <span className={`inline-flex rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${severity.className}`}>
+                        {event.riskScore.toFixed(1)}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        disabled={event.labelStatus === 'GOLD' || event.labelStatus === 'BENIGN'}
+                        onClick={() => onPromoteGold(event.id)}
+                        className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800"
+                      >
+                        {event.labelStatus === 'GOLD' ? 'GOLD' : 'Gold 확정'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-3 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    선택한 라벨에 해당하는 이벤트가 없습니다.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+};

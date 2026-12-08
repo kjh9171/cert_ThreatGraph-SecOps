@@ -22,7 +22,10 @@ import {
 } from './data/knowledgeBase';
 import type {
   AnalyzedEvent,
+  AssetConfig,
   AttackTechnique,
+  CustomKnowledgeRecord,
+  LabelStatus,
   LogCollectionBatch,
   LogCollectorConfig,
   ThreatModelResult,
@@ -32,28 +35,77 @@ import { OntologyExplorer } from './components/OntologyExplorer';
 import { ThreatModelingView } from './components/ThreatModelingView';
 import { DetectionKillChainView } from './components/DetectionKillChainView';
 import { LogCollectionView } from './components/LogCollectionView';
+import { LogAnalysisView } from './components/LogAnalysisView';
+import { DataLabelingKBView } from './components/DataLabelingKBView';
+import { maskSensitive, sha256Hex } from './lib/kbEngine';
+import { DEMO_MODE } from './lib/runtimeMode';
 
-type ActiveSection = 'navigator' | 'log-collection' | 'detection' | 'threat-model' | 'ontology';
+type ActiveSection =
+  | 'navigator'
+  | 'log-collection'
+  | 'log-analysis'
+  | 'data-labeling'
+  | 'detection'
+  | 'threat-model'
+  | 'ontology';
 
 const NAV_ITEMS: { id: ActiveSection; label: string; sub: string; icon: React.FC<{ className?: string }> }[] = [
   { id: 'navigator', label: 'ATT&CK 히트맵', sub: 'Navigator 매트릭스', icon: Grid },
-  { id: 'log-collection', label: '로그 수집 설정', sub: '에이전트 · 경로 · 파이프라인', icon: Database },
+  { id: 'log-collection', label: '로그 수집 설정', sub: '포맷 · 업로드 · 파이프라인', icon: Database },
+  { id: 'log-analysis', label: '로그 분석 & 공격 흐름', sub: '시계열 · 포트 · 킬체인', icon: Activity },
+  { id: 'data-labeling', label: '데이터 라벨링 & 지식 DB', sub: 'Gold · RAG · Sigma/STIX', icon: ShieldAlert },
   { id: 'detection', label: '킬체인 탐지 관제', sub: 'Sigma · LLM · 오탐억제', icon: Activity },
   { id: 'threat-model', label: '위협 모델링', sub: 'DevSecOps 게이트', icon: Shield },
   { id: 'ontology', label: '온톨로지 & STIX', sub: 'CAPEC · CWE · CVE', icon: GitBranch },
 ];
+
+const ASSET_PORTS: Record<string, number[]> = {
+  'asset-core-db': [5432],
+  'asset-api-gw': [443, 8080],
+  'asset-eks-worker': [6443, 10250],
+  'asset-edge-ngfw': [443, 22],
+  'asset-core-switch': [53, 2055],
+  'asset-siem-hub': [514, 6514],
+  'asset-win-dc': [389, 636, 445],
+  'asset-dev-sandbox': [3000, 8080],
+};
+
+const clampAssetWeight = (weight: number): number =>
+  Math.max(1, Math.min(2, Number(weight.toFixed(2))));
+
+const INITIAL_ASSET_CONFIGS: AssetConfig[] = MONITORED_ASSETS.map((asset) => ({
+  assetId: asset.id,
+  name: asset.name,
+  tier: asset.tier,
+  criticalityWeight: clampAssetWeight(asset.criticalityWeight),
+  ports: ASSET_PORTS[asset.id] ?? [443],
+  techStack: asset.techStack,
+  ownerTeam: asset.ownerTeam,
+}));
+
+const INITIAL_LABEL_OVERRIDES: Record<string, LabelStatus> = {
+  'EVT-9011': 'GOLD',
+};
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<ActiveSection>('navigator');
   const [isDark, setIsDark] = useState(false);
 
   const [techniques, setTechniques] = useState<AttackTechnique[]>(ATTACK_TECHNIQUES);
-  const [collectors, setCollectors] = useState<LogCollectorConfig[]>(DEFAULT_LOG_COLLECTORS);
-  const [events, setEvents] = useState<AnalyzedEvent[]>(INITIAL_EVENTS);
-  const [batches, setBatches] = useState<LogCollectionBatch[]>(INITIAL_BATCHES);
+  // 프로덕션에서는 테스트 시드 데이터를 절대 노출하지 않는다.
+  const [collectors, setCollectors] = useState<LogCollectorConfig[]>(
+    DEMO_MODE ? DEFAULT_LOG_COLLECTORS : []
+  );
+  const [events, setEvents] = useState<AnalyzedEvent[]>(DEMO_MODE ? INITIAL_EVENTS : []);
+  const [batches, setBatches] = useState<LogCollectionBatch[]>(DEMO_MODE ? INITIAL_BATCHES : []);
   const [threatModel, setThreatModel] = useState<ThreatModelResult | null>(null);
   const [inferringId, setInferringId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [assets, setAssets] = useState<AssetConfig[]>(INITIAL_ASSET_CONFIGS);
+  const [labelOverrides, setLabelOverrides] = useState<Record<string, LabelStatus>>(
+    DEMO_MODE ? INITIAL_LABEL_OVERRIDES : {}
+  );
+  const [kbRecords, setKbRecords] = useState<CustomKnowledgeRecord[]>([]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -150,6 +202,56 @@ export default function App() {
     });
   };
 
+  const handleUpdateAssetWeight = (assetId: string, weight: number) => {
+    setAssets((prev) =>
+      prev.map((asset) =>
+        asset.assetId === assetId
+          ? { ...asset, criticalityWeight: clampAssetWeight(weight) }
+          : asset
+      )
+    );
+  };
+
+  const handleSetLabel = (eventId: string, status: LabelStatus) => {
+    setLabelOverrides((prev) => ({ ...prev, [eventId]: status }));
+  };
+
+  const handlePromoteGold = async (eventId: string) => {
+    const event = events.find((item) => item.id === eventId);
+    if (!event) return;
+    const asset = assets.find((item) => item.assetId === event.assetId);
+    const masked = maskSensitive(event.rawLog);
+    let payloadHash: string;
+    try {
+      payloadHash = await sha256Hex(masked);
+    } catch (err) {
+      setToast({ type: 'error', message: (err as Error).message });
+      return;
+    }
+    if (kbRecords.some((record) => record.payloadHash === payloadHash)) {
+      setToast({ type: 'error', message: '이미 지식 DB에 존재하는 페이로드입니다.' });
+      return;
+    }
+    const record: CustomKnowledgeRecord = {
+      recordId: event.id,
+      tenantId: 'default',
+      payloadHash,
+      rawMasked: masked,
+      labelStatus: 'GOLD',
+      attackId: event.attackId,
+      capecId: event.capecId,
+      cweId: event.cweId,
+      confidence: Math.max(event.confidence, 80),
+      ingestedAt: new Date().toISOString(),
+    };
+    setKbRecords((prev) => [record, ...prev]);
+    setLabelOverrides((prev) => ({ ...prev, [eventId]: 'GOLD' }));
+    setToast({
+      type: 'success',
+      message: `${eventId}을 Gold로 확정하고 지식 DB에 적재했습니다.${asset ? ` (${asset.name})` : ''}`,
+    });
+  };
+
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
   return (
@@ -196,9 +298,9 @@ export default function App() {
             관제 자산 중요도 가중치
           </div>
           <div className="space-y-1.5">
-            {MONITORED_ASSETS.slice(0, 4).map((asset) => (
+            {assets.slice(0, 4).map((asset) => (
               <div
-                key={asset.id}
+                key={asset.assetId}
                 className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300"
               >
                 <span className="truncate font-mono">{asset.name}</span>
@@ -230,6 +332,14 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {DEMO_MODE && (
+              <span
+                className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                title="로컬 개발용 시드 데이터가 표시됩니다. 프로덕션 빌드에서는 표시되지 않습니다."
+              >
+                DEMO DATA
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setIsDark((d) => !d)}
@@ -363,6 +473,7 @@ export default function App() {
               onInferMapping={handleInferMapping}
               inferringId={inferringId}
               onNavigateToLogCollector={() => setActiveSection('log-collection')}
+              onNavigateToKnowledgeDb={() => setActiveSection('data-labeling')}
             />
           )}
 
@@ -375,6 +486,28 @@ export default function App() {
               onAddAnalyzedBatch={handleAddAnalyzedBatch}
               onNavigateToNavigator={() => setActiveSection('navigator')}
               onNavigateToKillChain={() => setActiveSection('detection')}
+            />
+          )}
+
+          {activeSection === 'log-analysis' && (
+            <LogAnalysisView
+              events={events}
+              assets={assets}
+              labelOverrides={labelOverrides}
+              onPromoteGold={handlePromoteGold}
+              onNavigateToLabeling={() => setActiveSection('data-labeling')}
+            />
+          )}
+
+          {activeSection === 'data-labeling' && (
+            <DataLabelingKBView
+              events={events}
+              assets={assets}
+              labelOverrides={labelOverrides}
+              kbRecords={kbRecords}
+              onUpdateAssetWeight={handleUpdateAssetWeight}
+              onSetLabel={handleSetLabel}
+              onPromoteGold={handlePromoteGold}
             />
           )}
 

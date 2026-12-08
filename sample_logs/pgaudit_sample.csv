@@ -1,0 +1,4 @@
+timestamp,device,src_ip,message
+2026-12-08T05:00:00Z,db-prod-01,10.0.0.15,"AUDIT: SESSION,14,1,READ,SELECT * FROM audit WHERE query LIKE '%union select%'"
+2026-12-08T11:30:00Z,db-prod-01,203.0.113.10,"AUDIT: SESSION,15,1,READ,contact=[EMAIL_MASKED] authorization=Bearer [JWT_MASKED]"
+2026-12-08T20:00:00Z,db-prod-01,203.0.113.10,"AUDIT: SESSION,16,1,READ,GET /metrics HTTP/1.1 200 OK"

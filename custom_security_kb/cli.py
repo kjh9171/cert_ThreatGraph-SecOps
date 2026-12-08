@@ -9,6 +9,9 @@ Examples
     python -m custom_security_kb stix  --db kb.jsonl --out stix_bundle.json
     python -m custom_security_kb snapshot --db kb.jsonl --dir snapshots
     python -m custom_security_kb rollback --db kb.jsonl --snapshot snapshots/v2026.12.08.jsonl
+    python -m custom_security_kb prelabel --events events.jsonl --assets config/assets.json
+    python -m custom_security_kb analyze  --events events.jsonl --format markdown
+    python -m custom_security_kb pipeline --events events.jsonl --db kb.jsonl --promote-gold
 """
 
 from __future__ import annotations
@@ -21,8 +24,10 @@ from typing import Any, List, Optional
 
 try:  # package import
     from .kb_engine import ENGINE_VERSION, CustomSecurityKB, IngestPolicy
+    from .config import DEFAULT_ASSETS_PATH, DEFAULT_LOG_SOURCES_PATH
 except ImportError:  # direct execution: python cli.py
     from kb_engine import ENGINE_VERSION, CustomSecurityKB, IngestPolicy  # type: ignore
+    from config import DEFAULT_ASSETS_PATH, DEFAULT_LOG_SOURCES_PATH  # type: ignore
 
 
 def _print_json(data: Any) -> None:
@@ -123,6 +128,37 @@ def build_parser() -> argparse.ArgumentParser:
     stats.add_argument("--db", required=True)
     stats.add_argument("--json", action="store_true")
     stats.set_defaults(func=_cmd_stats)
+
+    analyze = sub.add_parser("analyze", help="수집 로그 시계열/포트/공격흐름/킬체인 분석")
+    analyze.add_argument("--events", required=True, help="이벤트 JSONL 경로")
+    analyze.add_argument("--assets", default=str(DEFAULT_ASSETS_PATH))
+    analyze.add_argument("--sources", default=str(DEFAULT_LOG_SOURCES_PATH))
+    analyze.add_argument("--tenant", default="default")
+    analyze.add_argument("--format", choices=("json", "markdown"), default="json")
+    analyze.add_argument("--out", help="리포트 저장 경로 (미지정 시 stdout)")
+    analyze.set_defaults(func=_cmd_analyze)
+
+    prelabel = sub.add_parser("prelabel", help="이벤트별 라벨링/자산 가중/공격 매핑")
+    prelabel.add_argument("--events", required=True, help="이벤트 JSONL 경로")
+    prelabel.add_argument("--assets", default=str(DEFAULT_ASSETS_PATH))
+    prelabel.add_argument("--sources", default=str(DEFAULT_LOG_SOURCES_PATH))
+    prelabel.add_argument("--db", help="RAG 보강에 사용할 지식 DB JSONL")
+    prelabel.add_argument("--tenant", default="default")
+    prelabel.add_argument("--promote-gold", action="store_true", help="GOLD 이벤트를 지식 DB에 적재")
+    prelabel.add_argument("--out", help="라벨링 결과 JSONL 저장 경로 (미지정 시 stdout)")
+    prelabel.set_defaults(func=_cmd_prelabel)
+
+    pipeline = sub.add_parser("pipeline", help="라벨링 → 분석 → Gold 적재 일괄 실행")
+    pipeline.add_argument("--events", required=True)
+    pipeline.add_argument("--assets", default=str(DEFAULT_ASSETS_PATH))
+    pipeline.add_argument("--sources", default=str(DEFAULT_LOG_SOURCES_PATH))
+    pipeline.add_argument("--db", help="지식 DB JSONL (없으면 새로 생성)")
+    pipeline.add_argument("--tenant", default="default")
+    pipeline.add_argument("--promote-gold", action="store_true")
+    pipeline.add_argument("--out", help="분석 리포트 JSON 저장 경로")
+    pipeline.add_argument("--events-out", help="라벨링 이벤트 JSONL 저장 경로")
+    pipeline.add_argument("--markdown", action="store_true", help="Markdown 리포트도 출력")
+    pipeline.set_defaults(func=_cmd_pipeline)
 
     return parser
 
@@ -288,6 +324,121 @@ def _cmd_stats(args: argparse.Namespace) -> int:
     )
     print(f"- 테넌트: {', '.join(stats['tenants']) or '-'}")
     print(f"- 어휘 수: {stats['vocabulary_terms']}")
+    return 0
+
+
+def _pipeline_from_args(args: argparse.Namespace):
+    """CLI 인자에서 수집/자산/지식 DB 설정을 조립한다."""
+
+    from .config import AssetRegistry, load_log_sources
+    from .pipeline import SecurityKnowledgePipeline
+
+    kb: Optional[CustomSecurityKB] = None
+    db_path = getattr(args, "db", None)
+    if db_path:
+        kb = CustomSecurityKB.load(db_path) if Path(db_path).exists() else CustomSecurityKB(
+            tenant_id=args.tenant
+        )
+    return SecurityKnowledgePipeline(
+        assets=AssetRegistry.load(args.assets),
+        kb=kb,
+        log_sources=load_log_sources(args.sources),
+        tenant_id=args.tenant,
+    )
+
+
+def _cmd_analyze(args: argparse.Namespace) -> int:
+    from .analysis import render_markdown
+
+    pipeline = _pipeline_from_args(args)
+    events = pipeline.process_file(args.events)
+    report = pipeline.analyze(events)
+    text = (
+        render_markdown(report)
+        if args.format == "markdown"
+        else json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
+    )
+    if args.out:
+        target = Path(args.out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text + "\n", encoding="utf-8")
+        print(target)
+    else:
+        print(text)
+    return 0
+
+
+def _cmd_prelabel(args: argparse.Namespace) -> int:
+    from .labeling import events_to_jsonl
+
+    pipeline = _pipeline_from_args(args)
+    events = pipeline.process_file(args.events)
+    added = 0
+    if args.promote_gold and pipeline.kb is not None:
+        for event in events:
+            if event.label_status == "GOLD" and pipeline.promote_gold(event):
+                added += 1
+        if args.db:
+            pipeline.kb.save(args.db)
+
+    text = events_to_jsonl(events)
+    if args.out:
+        target = Path(args.out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        print(target)
+    else:
+        print(text, end="")
+
+    counts: dict[str, int] = {}
+    for event in events:
+        counts[event.label_status] = counts.get(event.label_status, 0) + 1
+    summary = ", ".join(f"{key}={value}" for key, value in sorted(counts.items()))
+    print(
+        f"[prelabel] {len(events)}건 ({summary})"
+        + (f" · Gold 적재 {added}건" if args.promote_gold else ""),
+        file=sys.stderr,
+    )
+    return 0
+
+
+def _cmd_pipeline(args: argparse.Namespace) -> int:
+    pipeline = _pipeline_from_args(args)
+    result = pipeline.run(
+        Path(args.events).read_text(encoding="utf-8"),
+        promote_gold=args.promote_gold,
+    )
+    if args.out:
+        target = Path(args.out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(result.report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(f"리포트 저장: {target}")
+    if args.events_out:
+        target = Path(args.events_out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(result.events_jsonl(), encoding="utf-8")
+        print(f"라벨링 이벤트 저장: {target}")
+    if args.promote_gold and args.db and pipeline.kb is not None:
+        pipeline.kb.save(args.db)
+        print(f"지식 DB 저장: {args.db} (+{result.ingest_added}건)")
+
+    summary = result.report["summary"]
+    print(
+        f"분석 완료: {summary['total_events']}건 · "
+        f"GOLD {summary['gold']} / AI {summary['ai_prelabeled']} / "
+        f"BENIGN {summary['benign']} / PENDING {summary['pending']} · "
+        f"최고 위험 {summary['max_risk']}"
+    )
+    print(
+        f"킬체인 {len(result.report['kill_chains'])}건 · "
+        f"공격 흐름 {len(result.report['attack_flows'])}건 · "
+        f"종합 위협도 {result.report['threat_model']['overall_risk_score']}/100"
+    )
+    if args.markdown:
+        print(result.report_markdown())
     return 0
 
 

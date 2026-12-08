@@ -48,15 +48,17 @@
 - 매핑 공백 기법은 원클릭 LLM 추론 보완
 
 ### ② 로그 수집 설정
-- 수집기(Collector) 구성: 에이전트(Fluent Bit, Elastic Agent, Vector, Syslog-ng, NetFlow, Cloud API Puller), 프로토콜, 소스 경로, 포맷, 대상 자산
-- 장비군별 파이프라인: 단일 보안장비 / SIEM / 네트워크 장비 / 서버·클라우드 / 데이터베이스
-- 샘플 페이로드 및 파서 노트 확인, 수집 배치 이력 관리
+- 에이전트 설치 없이 보안장비/서버/DB 로그 포맷 등록: CEF, LEEF, JSON/NDJSON, Syslog, CSV, CLF, WELF, GELF, Key=Value
+- 로그 파일 업로드 → 확장자·첫 줄 기반 포맷 자동 감지 → ATT&CK/CAPEC/CWE 분석
+- 장비군별 로그 소스 프로필: 단일 보안장비 / SIEM / 네트워크 장비 / 서버·클라우드 / 데이터베이스
+- 샘플 페이로드 및 파서 노트 확인, 분석 배치 이력 관리
 
 ### ③ 킬체인 탐지 관제
-- 로그 붙여넣기 또는 파일 업로드, 수집 모드(실시간/배치/기간 조회), 기간·작업명 지정
+- 로그 붙여넣기 또는 파일 업로드, 기간·작업명 지정
 - Sigma 룰 사전 매칭 → LLM 정규화 → ATT&CK/CAPEC/CWE 태깅, 심각도·신뢰도 산출
+- `GEMINI_API_KEY`가 없거나 호출이 실패하면 Sigma + 로컬 휴리스틱으로 폴백 분석
 - 오탐 억제(단일 차단/스캔 이벤트), 공격 IP 기준 킬체인 인시던트 집계
-- 이벤트 테이블: 원본 로그, 수집 경로, 자산, 탐지 근거, 위험 점수
+- 이벤트 테이블: 원본 로그, 로그 소스·포맷, 자산, 탐지 근거, 위험 점수
 
 ### ④ 위협 모델링 & DevSecOps 게이트
 - 서비스 아키텍처 설명 + 기술 스택 + 규제 기준 입력
@@ -66,6 +68,19 @@
 ### ⑤ 온톨로지 & STIX
 - ATT&CK ↔ CAPEC ↔ CWE ↔ CVE 관계 탐색 및 검색
 - STIX 2.1 Bundle 가져오기/내보내기, 노드·엣지 그래프와 타입별 통계, 스키마 검증 결과 표시
+
+### ⑥ 로그 분석 & 공격 흐름
+- 시간대별 시계열 추이, 목적지 포트(443·5432·8080·22) 분포
+- `Src IP → Dst Asset:Port → ATT&CK → CAPEC → CWE` 5단계 공격 흐름 카드
+- 이벤트별 공격 유형·라벨 상태(GOLD / AI_PRELABELED / BENIGN / PENDING) 테이블
+- 라벨 필터와 `[Gold 확정]` 원클릭 승격 → 지식 DB 즉시 반영
+
+### ⑦ 데이터 라벨링 & 지식 DB
+- 자산 중요도 가중치(1.00x~2.00x) 슬라이더와 실시간 위험도 재계산
+- Gold 검수 큐, 로컬 TF-IDF RAG 테스트, Sigma YAML 초안 미리보기
+- STIX 2.1 번들·Gold JSONL 내보내기로 Python 지식 DB 엔진과 연동
+- Python 엔진: `custom_security_kb/` (48개 테스트, 외부 런타임 의존성 없음)
+- 화면 재설계 프롬프트: `14_certthreatgraph_full_redesign_prompt.md`
 
 ---
 
@@ -185,7 +200,7 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 | CVE 레코드 | 8 | Log4Shell, XZ 백도어, Citrix Bleed 등 실제 사례 |
 | Sigma 룰 | 11 | WAF, Linux auditd, K8s audit, CloudTrail, Nginx, NGFW/IPS, NetFlow/DNS, DB audit, Windows Event, SIEM CEF |
 | 관제 자산 | 8 | Crown Jewel ~ Dev/Staging 중요도 가중치 |
-| 수집기 기본 구성 | 7 | 장비군별 에이전트/프로토콜/경로 예시 |
+| 로그 소스 기본 구성 | 7 | 장비군별 제조사/로그 포맷 예시 |
 
 ---
 
@@ -234,13 +249,12 @@ Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.
 ```
 
 ```json
-// 요청 (수집기 연결 방식)
+// 요청 (등록된 로그 소스 포맷 방식)
 {
   "connectorEntries": [
     {
       "connectorId": "COL-DB-07",
-      "collectorAgent": "Elastic Agent / Filebeat",
-      "sourcePath": "/var/lib/postgresql/16/data/log/pgaudit-*.csv",
+      "vendor": "PostgreSQL pgaudit",
       "sourceType": "DB-Audit",
       "deviceCategory": "데이터베이스",
       "targetAssetId": "asset-core-db",
@@ -252,7 +266,7 @@ Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.
 ```
 
 응답: `events[]`(`attackId`, `tacticId`, `capecId`, `cweId`, `matchedBy`, `baseSeverityScore`, `assetRiskScore`, `suppressedAsNoise`, `killChainId`, `reasoningKo` …),
-`batchSummary`(건수·활성/억제·장비군·커넥터 요약), `isBatchKillChain`.
+`batchSummary`(건수·활성/억제·장비군·로그 소스 요약), `isBatchKillChain`, `usedFallback`(Gemini 없이 Sigma/로컬 분석 여부).
 
 > 한 번의 요청은 최대 25개 로그 라인을 처리합니다.
 
@@ -311,6 +325,17 @@ npm run lint
 ```
 
 브라우저에서 `http://localhost:3000` 접속.
+
+### 개발/운영 데이터 모드
+
+| 모드 | 실행 | 초기 데이터 |
+| --- | --- | --- |
+| 개발(Demo) | `npm run dev` | 테스트용 시드 이벤트·배치·로그 소스 + `DEMO DATA` 배지 |
+| 운영(Production) | `npm run build && npm start` 또는 Vercel | 시드 없음. 업로드/분석된 로그만 표시 |
+
+프로덕션 번들에서는 `INITIAL_EVENTS`, `DEFAULT_LOG_COLLECTORS`, `REALTIME_STREAM_SAMPLES` 등
+데모 데이터가 제거된다(`import.meta.env.DEV` 분기). 따라서 배포 서비스에는 테스트 로그가
+표시되지 않는다.
 
 ---
 

@@ -99,21 +99,17 @@ export interface MonitoredAsset {
   ownerTeam: string;
 }
 
-export type CollectorAgentType =
-  | 'Fluent Bit'
-  | 'Elastic Agent / Filebeat'
-  | 'Vector'
-  | 'Syslog-ng'
-  | 'NetFlow Collector'
-  | 'Cloud API Puller';
-
-export type CollectorProtocol =
-  | 'File Tail'
-  | 'Syslog TLS (6514)'
-  | 'REST API Pull'
-  | 'NetFlow UDP (2055)'
-  | 'S3 / SQS Event'
-  | 'WinEvent / WEC';
+export type LogFormat =
+  | 'auto'
+  | 'syslog'
+  | 'cef'
+  | 'json'
+  | 'csv'
+  | 'leef'
+  | 'clf'
+  | 'welf'
+  | 'gelf'
+  | 'kv';
 
 export interface LogCollectorConfig {
   id: string;
@@ -121,13 +117,9 @@ export interface LogCollectorConfig {
   enabled: boolean;
   deviceCategory: DeviceCategory;
   sourceType: LogSourceType;
-  agentType: CollectorAgentType;
-  agentHost: string;
-  protocol: CollectorProtocol;
-  sourcePath: string;
-  fileFormat: 'auto' | 'syslog' | 'cef' | 'json' | 'csv';
+  vendor: string;
+  fileFormat: LogFormat;
   targetAssetId: string;
-  scheduleMode: 'realtime' | 'interval-5m' | 'period-pull';
   lastCollectedAt?: string;
   lastCollectedCount?: number;
   samplePayload: string;
@@ -143,8 +135,6 @@ export interface AnalyzedEvent {
   collectionMode?: 'realtime' | 'batch-upload' | 'period-pull';
   ingestBatchId?: string;
   connectorId?: string;
-  collectorAgent?: string;
-  sourcePath?: string;
   assetId: string;
   sourceIp: string;
   rawLog: string;
@@ -167,7 +157,7 @@ export interface LogCollectionBatch {
   id: string;
   name: string;
   collectionMode: 'realtime' | 'batch-upload' | 'period-pull';
-  fileFormat: 'auto' | 'syslog' | 'cef' | 'json' | 'csv';
+  fileFormat: LogFormat;
   periodStart: string;
   periodEnd: string;
   ingestedAt: string;
@@ -254,4 +244,54 @@ export interface ParsedStixSummary {
   nodes: StixGraphNode[];
   edges: StixGraphEdge[];
   validationErrors: string[];
+}
+
+// ---------------------------------------------------------------------------
+// 지식 DB / 데이터 라벨링 확장 타입
+// ---------------------------------------------------------------------------
+
+export type LabelStatus = 'GOLD' | 'AI_PRELABELED' | 'BENIGN' | 'PENDING';
+
+export interface AssetConfig {
+  assetId: string;
+  name: string;
+  tier: MonitoredAsset['tier'];
+  criticalityWeight: number; // 1.00 ~ 2.00
+  ports: number[];
+  techStack: string[];
+  ownerTeam: string;
+}
+
+export interface EnrichedSecurityEvent {
+  id: string;
+  timestamp: string;
+  sourceType: LogSourceType;
+  srcIp: string;
+  dstAsset: AssetConfig;
+  dstPort: number;
+  attackType: string;
+  attackId: string;
+  tacticId: string;
+  capecId: string;
+  cweId: string;
+  labelStatus: LabelStatus;
+  confidence: number;
+  baseSeverity: number;
+  assetWeight: number;
+  riskScore: number;
+  rawLogMasked: string;
+  reasoningKo: string;
+}
+
+export interface CustomKnowledgeRecord {
+  recordId: string;
+  tenantId: string;
+  payloadHash: string;
+  rawMasked: string;
+  labelStatus: LabelStatus;
+  attackId: string;
+  capecId: string;
+  cweId: string;
+  confidence: number;
+  ingestedAt: string;
 }

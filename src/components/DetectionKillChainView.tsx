@@ -27,8 +27,11 @@ import type {
   DeviceCategory,
   KillChainIncident,
   LogCollectionBatch,
+  LogFormat,
   LogSourceType,
 } from '../types/security';
+import { DEMO_MODE } from '../lib/runtimeMode';
+import { detectLogFormat, LOG_FILE_ACCEPT, LOG_FORMAT_OPTIONS } from '../lib/logFormats';
 
 interface DetectionKillChainViewProps {
   events: AnalyzedEvent[];
@@ -98,14 +101,18 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
 }) => {
   const [ingestTab, setIngestTab] = useState<'batch' | 'realtime'>('batch');
   const [sourceType, setSourceType] = useState<LogSourceType | 'auto-heterogeneous'>('auto-heterogeneous');
-  const [fileFormat, setFileFormat] = useState<'auto' | 'syslog' | 'cef' | 'json' | 'csv'>('auto');
+  const [fileFormat, setFileFormat] = useState<LogFormat>('auto');
   const [assetId, setAssetId] = useState<string>('auto');
-  const [sourceIp, setSourceIp] = useState<string>('203.0.113.45');
-  const [batchName, setBatchName] = useState<string>(HETEROGENEOUS_SCENARIOS[0].batchName);
-  const [periodStart, setPeriodStart] = useState<string>('2026-12-01T00:00');
-  const [periodEnd, setPeriodEnd] = useState<string>('2026-12-06T23:59');
+  const [sourceIp, setSourceIp] = useState<string>(DEMO_MODE ? '203.0.113.45' : '');
+  const [batchName, setBatchName] = useState<string>(
+    DEMO_MODE ? HETEROGENEOUS_SCENARIOS[0].batchName : ''
+  );
+  const [periodStart, setPeriodStart] = useState<string>(DEMO_MODE ? '2026-12-01T00:00' : '');
+  const [periodEnd, setPeriodEnd] = useState<string>(DEMO_MODE ? '2026-12-06T23:59' : '');
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
-  const [rawLogs, setRawLogs] = useState<string>(HETEROGENEOUS_SCENARIOS[0].logs);
+  const [rawLogs, setRawLogs] = useState<string>(
+    DEMO_MODE ? HETEROGENEOUS_SCENARIOS[0].logs : ''
+  );
 
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,11 +170,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
       setRawLogs(text);
       setUploadedFileName(file.name);
       setBatchName(`파일 업로드: ${file.name}`);
-      const ext = file.name.split('.').pop()?.toLowerCase();
-      if (ext === 'json' || ext === 'ndjson') setFileFormat('json');
-      else if (ext === 'csv') setFileFormat('csv');
-      else if (ext === 'cef') setFileFormat('cef');
-      else setFileFormat('auto');
+      setFileFormat(detectLogFormat(file.name, text));
       setError(null);
     } catch {
       setError('업로드한 로그 파일을 읽는 중 오류가 발생했습니다.');
@@ -178,7 +181,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
     logs: string;
     mode: 'realtime' | 'batch-upload' | 'period-pull';
     name: string;
-    format: 'auto' | 'syslog' | 'cef' | 'json' | 'csv';
+    format: LogFormat;
     srcType: LogSourceType | 'auto-heterogeneous';
     ip: string;
   }) => {
@@ -228,7 +231,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
   };
 
   const triggerRealtimeTick = async () => {
-    if (analyzing) return;
+    if (analyzing || !DEMO_MODE) return;
     const sample = REALTIME_STREAM_SAMPLES[streamCursorRef.current % REALTIME_STREAM_SAMPLES.length];
     streamCursorRef.current += 1;
     setStreamTickCount((c) => c + 1);
@@ -243,7 +246,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
   };
 
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!isStreaming || !DEMO_MODE) return;
     const timer = setInterval(() => {
       void triggerRealtimeTick();
     }, 6500);
@@ -278,17 +281,19 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
               >
                 기간 지정 · 파일 업로드
               </button>
-              <button
-                type="button"
-                onClick={() => setIngestTab('realtime')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  ingestTab === 'realtime'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                실시간 스트림 수집
-              </button>
+              {DEMO_MODE && (
+                <button
+                  type="button"
+                  onClick={() => setIngestTab('realtime')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    ingestTab === 'realtime'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  실시간 스트림 수집
+                </button>
+              )}
             </div>
 
             {onNavigateToLogConfig && (
@@ -298,7 +303,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
               >
                 <Database className="w-3.5 h-3.5" />
-                <span>에이전트 · 경로 설정</span>
+                <span>로그 포맷 · 업로드 설정</span>
               </button>
             )}
 
@@ -337,22 +342,24 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
           })}
         </div>
 
-        {ingestTab === 'batch' ? (
+        {ingestTab === 'batch' || !DEMO_MODE ? (
           <form onSubmit={handleAnalyzeBatch} className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
             <div className="xl:col-span-7 space-y-3">
-              {/* Scenario Presets */}
-              <div className="flex flex-wrap gap-1.5">
-                {HETEROGENEOUS_SCENARIOS.map((sc) => (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => loadScenario(sc.id)}
-                    className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
-                  >
-                    {sc.label}
-                  </button>
-                ))}
-              </div>
+              {/* Scenario Presets (로컬 개발 전용) */}
+              {DEMO_MODE && (
+                <div className="flex flex-wrap gap-1.5">
+                  {HETEROGENEOUS_SCENARIOS.map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => loadScenario(sc.id)}
+                      className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Period & Format Controls */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -411,14 +418,14 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                   </label>
                   <select
                     value={fileFormat}
-                    onChange={(e) => setFileFormat(e.target.value as 'auto' | 'syslog' | 'cef' | 'json' | 'csv')}
+                    onChange={(e) => setFileFormat(e.target.value as LogFormat)}
                     className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
-                    <option value="auto">포맷 자동 감지</option>
-                    <option value="syslog">Syslog / Raw Text</option>
-                    <option value="cef">CEF (Common Event Format)</option>
-                    <option value="json">JSON / NDJSON</option>
-                    <option value="csv">CSV</option>
+                    {LOG_FORMAT_OPTIONS.map((format) => (
+                      <option key={format.value} value={format.value}>
+                        {format.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -455,7 +462,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".log,.txt,.json,.ndjson,.csv,.cef"
+                  accept={LOG_FILE_ACCEPT}
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -797,9 +804,9 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                         <div className="font-mono text-slate-600 dark:text-slate-400">
                           {evt.sourceType} · {evt.timestamp.slice(5, 19).replace('T', ' ')}
                         </div>
-                        {evt.collectorAgent && (
-                          <div className="font-mono text-[10px] text-blue-700 dark:text-blue-400 truncate" title={evt.sourcePath}>
-                            {evt.collectorAgent}
+                        {evt.deviceVendor && (
+                          <div className="font-mono text-[10px] text-blue-700 dark:text-blue-400 truncate">
+                            {evt.deviceVendor}
                           </div>
                         )}
                       </td>

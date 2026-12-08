@@ -1,0 +1,128 @@
+import { ATTACK_TECHNIQUES, CAPEC_PATTERNS } from '../data/knowledgeBase';
+import type {
+  AnalyzedEvent,
+  AssetConfig,
+  EnrichedSecurityEvent,
+  LabelStatus,
+} from '../types/security';
+import { maskSensitive } from './kbEngine';
+
+const KNOWN_PORTS = new Set([22, 53, 80, 389, 443, 445, 3000, 5432, 6443, 8080, 8443, 10250]);
+
+const FALLBACK_ASSET: AssetConfig = {
+  assetId: 'asset-unknown',
+  name: '미등록 자산',
+  tier: 'Internal Service',
+  criticalityWeight: 1,
+  ports: [443],
+  techStack: [],
+  ownerTeam: 'Unassigned',
+};
+
+export function deriveLabelStatus(event: AnalyzedEvent): LabelStatus {
+  if (event.suppressedAsNoise) return 'BENIGN';
+  if (event.confidence >= 95) return 'AI_PRELABELED';
+  return 'PENDING';
+}
+
+export function attackTypeOf(event: AnalyzedEvent): string {
+  const capec = CAPEC_PATTERNS.find((pattern) => pattern.id === event.capecId);
+  if (capec) return capec.nameKo;
+  const technique = ATTACK_TECHNIQUES.find((item) => item.id === event.attackId);
+  return technique?.nameKo ?? '미분류';
+}
+
+export function inferDstPort(event: AnalyzedEvent, asset: AssetConfig): number {
+  const explicit = event.rawLog.match(/:(\d{2,5})\b/);
+  if (explicit) {
+    const port = Number(explicit[1]);
+    if (KNOWN_PORTS.has(port)) return port;
+  }
+  if (/ssh|auditd|failed password/i.test(event.rawLog)) return 22;
+  if (/postgres|pgaudit|getsecretvalue|rds/i.test(event.rawLog)) return 5432;
+  if (/k8s|kubernetes|pod|nsenter/i.test(event.rawLog)) return 6443;
+  if (/http:\/\//i.test(event.rawLog)) return 8080;
+  if (/https|waf|nginx|webhook/i.test(event.rawLog)) return 443;
+  return asset.ports[0] ?? 443;
+}
+
+export function toEnrichedEvent(
+  event: AnalyzedEvent,
+  assets: AssetConfig[],
+  labelOverrides: Record<string, LabelStatus>
+): EnrichedSecurityEvent {
+  const asset = assets.find((item) => item.assetId === event.assetId) ?? assets[0] ?? FALLBACK_ASSET;
+  const assetWeight = Math.max(1, Math.min(2, asset.criticalityWeight));
+  return {
+    id: event.id,
+    timestamp: event.timestamp,
+    sourceType: event.sourceType,
+    srcIp: event.sourceIp,
+    dstAsset: asset,
+    dstPort: inferDstPort(event, asset),
+    attackType: attackTypeOf(event),
+    attackId: event.attackId,
+    tacticId: event.tacticId,
+    capecId: event.capecId,
+    cweId: event.cweId,
+    labelStatus: labelOverrides[event.id] ?? deriveLabelStatus(event),
+    confidence: event.confidence,
+    baseSeverity: event.baseSeverityScore,
+    assetWeight,
+    riskScore: Number((event.baseSeverityScore * assetWeight).toFixed(1)),
+    rawLogMasked: maskSensitive(event.rawLog),
+    reasoningKo: event.reasoningKo,
+  };
+}
+
+export function enrichEvents(
+  events: AnalyzedEvent[],
+  assets: AssetConfig[],
+  labelOverrides: Record<string, LabelStatus>
+): EnrichedSecurityEvent[] {
+  return events.map((event) => toEnrichedEvent(event, assets, labelOverrides));
+}
+
+export function severityLabel(risk: number): { label: string; className: string } {
+  if (risk >= 12) {
+    return {
+      label: 'CRITICAL',
+      className: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800',
+    };
+  }
+  if (risk >= 8) {
+    return {
+      label: 'HIGH',
+      className: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800',
+    };
+  }
+  if (risk >= 5) {
+    return {
+      label: 'MEDIUM',
+      className: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800',
+    };
+  }
+  return {
+    label: 'LOW',
+    className: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  };
+}
+
+export function labelBadgeClass(status: LabelStatus): string {
+  switch (status) {
+    case 'GOLD':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800';
+    case 'AI_PRELABELED':
+      return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800';
+    case 'BENIGN':
+      return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+    default:
+      return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800';
+  }
+}
+
+export function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toISOString().slice(5, 16).replace('T', ' ');
+}

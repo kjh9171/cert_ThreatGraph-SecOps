@@ -4,11 +4,11 @@
 
 | 항목 | 내용 |
 | --- | --- |
-| 문서 버전 | 2.0 |
-| 대상 시스템 | ThreatGraph SecOps (데이터 라벨링 → 온톨로지 & STIX) |
+| 문서 버전 | 3.0 |
+| 대상 시스템 | ThreatGraph SecOps (로그 수집 → 라벨링 → 분석 → 온톨로지 & STIX) |
 | 참조 구현 | `custom_security_kb/` (Python 3.10+, 표준 라이브러리만 사용) |
-| 적용 범위 | L2 독점 지식 DB, 로컬 RAG, Sigma 합성, STIX 2.1 내보내기, 품질/보안 게이트 |
-| 상태 | 로컬 엔진 구현 완료 · 운영(pgvector/Neo4j) 전환 설계 포함 |
+| 적용 범위 | 로그 수집/자산 설정, 이벤트 라벨링, 시계열·공격 흐름·킬체인 분석, L2 독점 지식 DB, 로컬 RAG, Sigma 합성, STIX 2.1 내보내기, 품질/보안 게이트 |
+| 상태 | 로컬 엔진 + 분석 파이프라인 구현 완료(48 테스트) · 운영(pgvector/Neo4j) 전환 설계 포함 |
 
 ---
 
@@ -478,10 +478,19 @@ OntologyExplorer의 STIX 파서는 다음을 사용한다.
 | 파일 | 역할 |
 | --- | --- |
 | `custom_security_kb/kb_engine.py` | L2 엔진: 인입·게이트·검색·Sigma·STIX·스냅샷 |
-| `custom_security_kb/cli.py` | CLI (`ingest/search/classify/sigma/stix/snapshot/rollback/stats`) |
+| `custom_security_kb/config.py` | 자산/수집기 설정 로드·검증 |
+| `custom_security_kb/catalog.py` | ATT&CK/CAPEC/CWE 큐레이션 매핑 |
+| `custom_security_kb/labeling.py` | 이벤트 라벨링·자산 가중·Gold 승격 |
+| `custom_security_kb/analysis.py` | 시계열/포트/공격 흐름/히트맵/킬체인/위협 모델링 |
+| `custom_security_kb/pipeline.py` | 수집 → 라벨링 → 분석 → 적재 오케스트레이션 |
+| `custom_security_kb/cli.py` | CLI (`ingest/search/classify/sigma/stix/snapshot/rollback/stats/analyze/prelabel/pipeline`) |
 | `custom_security_kb/__main__.py` | `python -m custom_security_kb` 엔트리 |
-| `custom_security_kb/tests/test_kb_engine.py` | 24개 단위 테스트 |
+| `custom_security_kb/config/assets.json` | 관제 자산 6개·중요도 가중치 |
+| `custom_security_kb/config/log_sources.json` | 수집기 6개 연결 설정 |
+| `custom_security_kb/tests/test_kb_engine.py` | 지식 DB 단위 테스트 24개 |
+| `custom_security_kb/tests/test_pipeline.py` | 수집/라벨링/분석/CLI 테스트 24개 |
 | `custom_security_kb/sample_data/threatgraph_gold_labels.jsonl` | 게이트 데모 데이터 12건 |
+| `custom_security_kb/sample_data/threatgraph_security_events.jsonl` | 라벨링/분석 데모 이벤트 25건 |
 | `custom_security_kb/README.md` | 사용법 |
 | `custom_security_kb/BLUEPRINT.md` | 본 설계서 |
 
@@ -516,6 +525,9 @@ python3 -m custom_security_kb stix     --db kb.jsonl --out stix_bundle.json
 python3 -m custom_security_kb snapshot --db kb.jsonl --dir snapshots
 python3 -m custom_security_kb rollback --db kb.jsonl --snapshot snapshots/v2026.12.08.jsonl
 python3 -m custom_security_kb stats    --db kb.jsonl --json
+python3 -m custom_security_kb prelabel --events events.jsonl --assets config/assets.json --out enriched.jsonl
+python3 -m custom_security_kb analyze  --events events.jsonl --format markdown --out report.md
+python3 -m custom_security_kb pipeline --events events.jsonl --db kb.jsonl --promote-gold --out report.json
 ```
 
 ---
@@ -562,7 +574,7 @@ python3 -m custom_security_kb stats    --db kb.jsonl --json
 
 | 계층 | 내용 | 현재 상태 |
 | --- | --- | --- |
-| Unit | 인입·중복·PII·오염·검색·Sigma·STIX·스냅샷 | ✅ 24개 통과 |
+| Unit | 인입·중복·PII·오염·검색·Sigma·STIX·스냅샷·설정·라벨링·분석 | ✅ 48개 통과 |
 | Golden | 샘플 JSONL → 기대 번들/룰 스냅샷 비교 | 권장 |
 | Property | 동일 입력 반복 → 동일 hash/ID | 권장 |
 | Integration | pgvector·Neo4j·KMS 연동 | 운영 전 |
@@ -571,7 +583,7 @@ python3 -m custom_security_kb stats    --db kb.jsonl --json
 
 **인수 기준**: 아래 항목이 모두 통과해야 L3 배포한다.
 
-- [ ] 24개 단위 테스트 통과
+- [x] 48개 단위 테스트 통과
 - [ ] `payload_hash` 멱등성 검증
 - [ ] PII 4종 각각 거부/마스킹 검증
 - [ ] CONFLICT·저신뢰 라벨 미적재
@@ -585,13 +597,160 @@ python3 -m custom_security_kb stats    --db kb.jsonl --json
 
 | 단계 | 기간 | 내용 | 완료 기준 |
 | --- | --- | --- | --- |
-| Phase 0 | 현재 | 로컬 stdlib 엔진, JSONL, TF-IDF, Sigma/STIX | 24 테스트 통과 |
+| Phase 0 | 현재 | 로컬 stdlib 엔진, JSONL, TF-IDF, Sigma/STIX, 수집/라벨링/분석 | 48 테스트 통과 |
 | Phase 1 | 1~2개월 | pgvector + BGE-M3, 테넌트 파티션, KMS | 1M 레코드 p95 < 150ms |
 | Phase 2 | 2~4개월 | Sigma 생명주기 저장소, STIX/TAXII 서버 | stable 룰 100개 |
 | Phase 3 | 4~6개월 | 피드백 루프, 능동 학습, 오탐 자동 억제 | 오탐률 -20% |
 | Phase 4 | 6~12개월 | 멀티테넌트 SaaS, RBAC/감사, 과금 연계 | 테넌트 10개 운영 |
 
 ---
+
+## 15. 수집·자산·라벨링·분석 파이프라인 (v3 확장)
+
+### 15.1 전체 흐름
+
+```mermaid
+flowchart LR
+  A["로그 수집<br/>WAF · Nginx · API GW · pgaudit · K8s · NetFlow"] --> B["정규화 + PII 마스킹"]
+  B --> C["자산 중요도 가중<br/>1.00x ~ 2.00x"]
+  C --> D["이벤트 라벨링<br/>GOLD / AI_PRELABELED / BENIGN / PENDING"]
+  D --> E["L2 독점 지식 DB<br/>SHA-256 멱등 적재"]
+  D --> F["분석 엔진"]
+  F --> G["시계열 추이"]
+  F --> H["출발지/목적지 · 포트 분포"]
+  F --> I["5단계 공격 흐름"]
+  F --> J["ATT&CK 히트맵 · 킬체인"]
+  F --> K["위협 모델링 요약"]
+  E --> L["로컬 RAG · Sigma · STIX 2.1"]
+  K --> M["Gold 확정 피드백"]
+  M --> E
+```
+
+### 15.2 로그 수집 설정
+
+로그 소스 1개는 **어떤 장비에서, 어떤 포맷으로, 어느 자산으로** 로그가 들어오는지를
+선언한다(에이전트/경로 개념 없음). Python 엔진은 `config/log_sources.json`, UI는
+`LogCollectorConfig`가 같은 필드를 공유한다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `source_id` | string | 로그 소스 고유 ID |
+| `name` | string | 표시 이름 |
+| `source_type` | string | `WAF`, `Nginx`, `SIEM-CEF`, `DB-Audit`, `K8s-Audit`, `Network-Flow` 등 |
+| `enabled` | boolean | 로그 소스 활성화 |
+| `vendor` | string | 제조사/장비명 (예: Palo Alto PAN-OS) |
+| `file_format` | string | `auto`, `syslog`, `cef`, `leef`, `json`, `csv`, `clf`, `welf`, `gelf`, `kv` |
+| `target_asset_id` | string | 로그가 귀속되는 자산 |
+| `parser_note` | string | 파서 담당자가 남기는 정규화 메모 |
+| `sample_payload` | string | 파서 회귀 테스트용 샘플 |
+
+원칙:
+
+- `target_asset_id`가 자산 목록에 없으면 **경고**(`validate_config`)로 차단한다.
+- 샘플 페이로드도 저장 전 PII 마스킹 대상이다.
+- 수집기 설정과 이벤트 스키마는 버전을 함께 올린다(현재 `1.0`).
+
+### 15.3 자산 중요도와 위험 점수
+
+자산은 `asset_id`, `name`, `tier`, `criticality_weight`, `ports`, `tech_stack`,
+`owner_team`으로 정의한다. 가중치는 **1.00x~2.00x**만 허용한다.
+
+| Tier | 예시 가중치 | 의미 |
+| --- | ---: | --- |
+| Crown Jewel | 1.80 ~ 2.00 | DB/API/관리자 게이트웨이 |
+| Production Edge | 1.50 ~ 1.60 | 웹/Ingress/K8s |
+| Internal Service | 1.20 ~ 1.40 | 내부 서비스 |
+| Dev/Staging | 1.00 | 개발/검증 |
+
+이벤트 위험 점수:
+
+```
+risk_score = base_severity × asset_criticality_weight
+킬체인 점수 = min(100, max_risk × (1 + 0.12 × (전술 단계 수 - 1)))
+종합 위협도 = min(100, max_risk × 0.6 + min(100, 공격유형 수 × 8) × 0.4)
+```
+
+가중치가 2.00x이면 동일 로그의 위험 점수가 1.00x 자산 대비 정확히 2배가 된다(테스트로 고정).
+가중치 변경은 저장된 이벤트를 재라벨링하지 않고 **분석 시점에 재계산**하는 것을 기본으로 한다.
+
+### 15.4 이벤트 라벨링 수명주기
+
+| 라벨 | 생성 조건 | 다음 단계 |
+| --- | --- | --- |
+| `PENDING` | 시그니처/지식 DB 근거 없음 | 분석가 검토 → Gold/BENIGN |
+| `AI_PRELABELED` | Sigma 시그니처 또는 지식 DB RAG 매칭 | 분석가 검토 → Gold 확정 |
+| `GOLD` | 분석가 확정 또는 명시적 Gold 입력 | 지식 DB 적재 완료 |
+| `BENIGN` | 정상 헬스체크/정적 리소스/오탐 확정 | 지식 DB에 BENIGN 예외로 축적 |
+
+- 라벨 문자열은 `CONFIRMED`, `FALSE_POSITIVE`, `AI` 등 별칭을 정규화한다.
+- **PII 마스킹 → 공격 매칭** 순서다. 저장되는 `raw_log_masked`에는 원문 PII가 없다.
+- Gold 승격은 `(tenant_id, payload_hash)` 멱등 키로 중복을 제거한다.
+- BENIGN은 STIX로 내보내지 않는다(온톨로지 오염 방지).
+
+### 15.5 분석 엔진
+
+| 분석 | 알고리즘 | 출력 |
+| --- | --- | --- |
+| 시계열 추이 | timestamp를 `minute/15m/hour/day` 버킷으로 내림, 빈 버킷 보간 | 버킷별 전체/GOLD/AI/BENIGN/PENDING/평균 위험 |
+| 포트 분포 | `dst_port` 그룹화 | 건수, 공격/정상 건수, 평균 위험, 관련 자산 |
+| 출발지/목적지 분포 | `src_ip` / `dst_ip` 그룹화 | 건수, 공격 건수, 공격 유형 Top-3 |
+| 공격 유형 분포 | `attack_type` 그룹화 | ATT&CK/CAPEC/CWE, 최고 위험, 라벨 분포 |
+| 5단계 공격 흐름 | `(src_ip, asset, port, ATT&CK, CAPEC, CWE)` 그룹화 | `Src IP → Dst Asset:Port → ATT&CK → CAPEC → CWE` |
+| 어택 히트맵 | 자산 × ATT&CK 전술 | 셀별 건수/위험 합계, 최대 위험 |
+| 킬체인 | `src_ip`별 전술 순서, 2개 이상 전술이면 인시던트 | 단계, 복합 점수, 심각도, 권고 |
+| 위협 모델링 | 공격 유형·CWE·자산 노출도 집계 | 종합 위험도, 노출 자산, 권고 통제 |
+
+공격 흐름은 **5개 노드**를 고정한다. 매핑이 없으면 `-`로 표시하되 흐름을 생략하지 않는다.
+킬체인은 전술 순서(`TA0043` → `TA0040`)로 정렬하며 점수가 높은 이벤트를 단계 대표로 선택한다.
+
+### 15.6 ATT&CK v16 × CAPEC v3.9 × STIX 2.1 연계
+
+```
+로그 시그니처 → ATT&CK Technique (전술/단계)
+             → CAPEC Pattern (공격 메커니즘)
+             → CWE Weakness (근본 원인)
+             → STIX 2.1 attack-pattern / weakness / indicator / relationship
+```
+
+- Python 카탈로그(`catalog.py`)는 오프라인 데모용 **큐레이션 서브셋**이다.
+- 전체 L1 온톨로지는 `src/data/knowledgeBase.ts`와 운영 Neo4j가 보유한다.
+- STIX 내보내기는 `indicator(SHA-256) → attack-pattern(ATT&CK/CAPEC) → weakness(CWE)` 관계를
+  결정적 UUIDv5로 생성한다.
+- `mapping_status`가 `curated`인 항목은 운영 배포 전 공식 매핑 대조가 필요하다.
+
+### 15.7 Python 패키지 구현 매핑
+
+| 모듈 | 역할 |
+| --- | --- |
+| `config.py` | 자산/수집기 설정 로드·검증 |
+| `catalog.py` | ATT&CK/CAPEC/CWE 큐레이션 매핑·시그니처 매칭 |
+| `labeling.py` | 이벤트 정규화, PII 마스킹, 라벨링, 위험 점수, Gold 승격 |
+| `analysis.py` | 시계열·포트/IP·공격 흐름·히트맵·킬체인·위협 모델링 |
+| `pipeline.py` | 수집 → 라벨링 → 분석 → 지식 DB 적재 오케스트레이션 |
+| `kb_engine.py` | L2 지식 DB, RAG, Sigma, STIX, 스냅샷 |
+| `cli.py` | `analyze`, `prelabel`, `pipeline` 포함 CLI |
+
+### 15.8 서비스 화면 재설계 매핑
+
+| 화면 | 핵심 컴포넌트 | 데이터 |
+| --- | --- | --- |
+| 로그 분석 & 공격 흐름 | `LogAnalysisView` | 시계열 차트, 포트 분포, 5단계 흐름 카드, 라벨 필터 테이블, Gold 확정 |
+| 데이터 라벨링 & 지식 DB | `DataLabelingKBView` | 검수 큐, 자산 가중 슬라이더, 로컬 RAG 테스트, Sigma 미리보기, STIX 내보내기 |
+| ATT&CK 히트맵 | `AttackNavigator` | 탐지 이력, CAPEC 강조, 지식 DB 라벨 검수 진입 |
+| 로그 수집 설정 | `LogCollectionView` | 수집기 설정, 자산 가중치 동기화 |
+
+구현 프롬프트는 레포 루트 `14_certthreatgraph_full_redesign_prompt.md`에 있다.
+
+### 15.9 수용 기준
+
+- [x] `criticality_weight` 1.00x~2.00x 검증
+- [x] 동일 로그가 2.00x 자산에서 2배 위험 점수
+- [x] PII 4종 마스킹 후 저장
+- [x] 5단계 공격 흐름 고정
+- [x] 2개 이상 전술 → 킬체인 승격
+- [x] Gold 승격 멱등성(`payload_hash`)
+- [x] 시계열/포트/히트맵/위협 모델링 리포트 생성
+- [x] 48개 테스트 통과
 
 ## 부록 A. JSONL 예시
 

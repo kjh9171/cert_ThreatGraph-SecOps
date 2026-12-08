@@ -1,0 +1,72 @@
+{
+  "version": "1.0",
+  "description": "ThreatGraph SecOps 로그 소스 포맷 프로필 (에이전트 없음 · 장비별 포맷·대상 자산)",
+  "log_sources": [
+    {
+      "source_id": "src-waf-edge",
+      "name": "Edge WAF",
+      "source_type": "WAF",
+      "enabled": true,
+      "vendor": "Cloudflare WAF",
+      "file_format": "cef",
+      "target_asset_id": "asset-web-prod",
+      "parser_note": "CEF → JSON 정규화 후 공격 유형 1차 매핑",
+      "sample_payload": "CEF:0|ThreatGraph|WAF|1.0|SQLI|SQL Injection|8|src=203.0.113.10 spt=51234 dst=10.0.0.10 dpt=443"
+    },
+    {
+      "source_id": "src-nginx-access",
+      "name": "Nginx Access Log",
+      "source_type": "Nginx",
+      "enabled": true,
+      "vendor": "Nginx",
+      "file_format": "clf",
+      "target_asset_id": "asset-web-prod",
+      "parser_note": "CLF에서 timestamp/status/src_ip/URI 추출",
+      "sample_payload": "203.0.113.10 - - [08/Dec/2026:01:05:00 +0000] \"GET /search?q=1 UNION SELECT 1-- HTTP/1.1\" 403 512"
+    },
+    {
+      "source_id": "src-api-json",
+      "name": "API Gateway JSON",
+      "source_type": "SIEM-CEF",
+      "enabled": true,
+      "vendor": "ThreatGraph API Gateway",
+      "file_format": "json",
+      "target_asset_id": "asset-api-prod",
+      "parser_note": "JSON Lines, message 필드를 raw_log로 사용",
+      "sample_payload": "{\"timestamp\":\"2026-12-08T01:22:00Z\",\"src_ip\":\"203.0.113.10\",\"message\":\"POST /login body=admin' OR '1'='1\"}"
+    },
+    {
+      "source_id": "src-pgaudit",
+      "name": "PostgreSQL pgaudit",
+      "source_type": "DB-Audit",
+      "enabled": true,
+      "vendor": "PostgreSQL pgaudit",
+      "file_format": "csv",
+      "target_asset_id": "asset-db-prod",
+      "parser_note": "세션 사용자/쿼리/클라이언트 IP 분리",
+      "sample_payload": "2026-12-08 05:00:00 UTC,10.0.0.15,SELECT * FROM audit WHERE query LIKE '%union select%'"
+    },
+    {
+      "source_id": "src-k8s-audit",
+      "name": "Kubernetes Audit",
+      "source_type": "K8s-Audit",
+      "enabled": true,
+      "vendor": "Kubernetes audit",
+      "file_format": "json",
+      "target_asset_id": "asset-k8s-prod",
+      "parser_note": "verb/resourceURI/user.username 필드 보존",
+      "sample_payload": "{\"verb\":\"exec\",\"user\":{\"username\":\"system:serviceaccount:ci\"},\"objectRef\":{\"resource\":\"pods\"}}"
+    },
+    {
+      "source_id": "src-firewall-flow",
+      "name": "NGFW NetFlow",
+      "source_type": "Network-Flow",
+      "enabled": true,
+      "vendor": "Cisco NetFlow v9",
+      "file_format": "kv",
+      "target_asset_id": "asset-admin",
+      "parser_note": "src/dst IP, port, bytes, action 필드 정규화",
+      "sample_payload": "src=192.0.2.44 dst=10.0.0.20 dpt=22 proto=TCP bytes=2048 action=deny"
+    }
+  ]
+}
