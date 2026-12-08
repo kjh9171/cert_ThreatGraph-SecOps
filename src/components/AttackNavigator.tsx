@@ -571,8 +571,8 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>
                     {inferringId === selectedTech.id
-                      ? 'Gemini 유사도 추론 실행 중...'
-                      : 'Gemini 기반 CAPEC 유사도 추론 보완'}
+                      ? 'CAPEC 유사도 추론 실행 중...'
+                      : 'CAPEC 유사도 추론 보완'}
                   </span>
                 </button>
               )}

@@ -295,3 +295,23 @@ export interface CustomKnowledgeRecord {
   confidence: number;
   ingestedAt: string;
 }
+
+// ---------------------------------------------------------------------------
+// 문의 / 지원
+// ---------------------------------------------------------------------------
+
+export type InquiryType = '서비스 오류' | '일반 문의' | '사업 제휴' | '보안 신고';
+
+export interface ContactInquiry {
+  inquiryType: InquiryType;
+  name: string;
+  email: string;
+  title: string;
+  content: string;
+}
+
+export interface ContactInquiryResponse {
+  ok: boolean;
+  inquiryId?: string;
+  error?: string;
+}

@@ -20,7 +20,12 @@ import {
 } from 'lucide-react';
 import { ATTACK_TACTICS, DEVICE_CATEGORY_BY_SOURCE, MONITORED_ASSETS } from '../data/knowledgeBase';
 import { DEMO_MODE } from '../lib/runtimeMode';
-import { detectLogFormat, LOG_FILE_ACCEPT, LOG_FORMAT_OPTIONS } from '../lib/logFormats';
+import {
+  detectLogFormat,
+  LOG_FILE_ACCEPT,
+  LOG_FORMAT_OPTIONS,
+  MAX_LOG_FILE_BYTES,
+} from '../lib/logFormats';
 import type {
   AnalyzedEvent,
   DeviceCategory,
@@ -176,6 +181,10 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
 
   const handlePayloadFileLoad = async (file: File) => {
     if (!editingCollector) return;
+    if (file.size > MAX_LOG_FILE_BYTES) {
+      setError('로그 파일은 1.5MB 이하만 불러올 수 있습니다.');
+      return;
+    }
     try {
       const text = await file.text();
       setEditingCollector((prev) =>
@@ -194,6 +203,10 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
   };
 
   const handleUploadLogFile = async (file: File) => {
+    if (file.size > MAX_LOG_FILE_BYTES) {
+      setError('로그 파일은 1.5MB 이하만 업로드할 수 있습니다.');
+      return;
+    }
     try {
       const text = await file.text();
       setUploadedLog({

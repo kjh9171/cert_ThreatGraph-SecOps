@@ -1633,6 +1633,7 @@ export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] 
   const byIp = new Map<string, AnalyzedEvent[]>();
 
   for (const evt of activeEvents) {
+    if (!evt.sourceIp) continue;
     const key = evt.sourceIp;
     const list = byIp.get(key) ?? [];
     list.push(evt);
@@ -1660,8 +1661,11 @@ export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] 
       const compositeScore = Math.min(100, Math.round(avgScore * 5.2 + chainBonus));
       const lastAsset = sorted[sorted.length - 1].assetId;
 
+      const ipKey = ip.replace(/[^0-9A-Za-z]+/g, '-');
       incidents.push({
-        id: sorted[0].killChainId || `KC-2026-0${40 + idx}`,
+        id: sorted[0].killChainId
+          ? `${sorted[0].killChainId}-${ipKey}`
+          : `KC-2026-${String(40 + idx).padStart(3, '0')}-${ipKey}`,
         titleKo:
           uniqueTactics.size >= 4
             ? `다단계 클라우드 침투 킬체인 (${uniqueTactics.size}개 전술 연쇄 탐지)`
@@ -1672,8 +1676,7 @@ export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] 
         compositeScore,
         severity: compositeScore >= 85 ? 'critical' : compositeScore >= 65 ? 'high' : 'medium',
         status: compositeScore >= 85 ? 'Active' : 'Investigating',
-        recommendedActionKo:
-          '즉시 공격 IP(185.220.101.44) Egress/Ingress 차단, eks-node-role STS 세션 폐기, IMDSv2 강제 및 core-postgres-db 자격 증명 회전이 필요합니다.',
+        recommendedActionKo: `즉시 공격 IP(${ip}) Egress/Ingress 차단, 관련 자격 증명 회전 및 영향 자산(${lastAsset}) 격리 검토가 필요합니다.`,
       });
       idx++;
     }

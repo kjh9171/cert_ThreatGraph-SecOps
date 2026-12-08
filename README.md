@@ -45,7 +45,7 @@
 ### ① ATT&CK 히트맵 (Navigator 매트릭스)
 - 전술(Tactic) 컬럼 × 기법(Technique) 카드 매트릭스, 탐지 이벤트 기반 히트 표시
 - 기법별 상세: 플랫폼, 한국어 설명, 연결된 CAPEC/CWE, 매핑 상태(공식/LLM 추론/미매핑)
-- 매핑 공백 기법은 원클릭 LLM 추론 보완
+- 매핑 공백 기법은 원클릭 CAPEC 유사도 추론 보완 (키가 없으면 로컬 온톨로지 폴백)
 
 ### ② 로그 수집 설정
 - 에이전트 설치 없이 보안장비/서버/DB 로그 포맷 등록: CEF, LEEF, JSON/NDJSON, Syslog, CSV, CLF, WELF, GELF, Key=Value
@@ -64,6 +64,7 @@
 - 서비스 아키텍처 설명 + 기술 스택 + 규제 기준 입력
 - 6~8개 위협을 전술 단계별로 도출하고 각 위협에 공격 경로·방어 통제·검증 룰 매핑
 - 종합 위험도(0~100) 및 DevSecOps 체크리스트(단계/도구/우선순위) 생성
+- `GEMINI_API_KEY`가 없거나 호출이 실패하면 로컬 온톨로지 기반 폴백 결과 제공
 
 ### ⑤ 온톨로지 & STIX
 - ATT&CK ↔ CAPEC ↔ CWE ↔ CVE 관계 탐색 및 검색
@@ -81,6 +82,16 @@
 - STIX 2.1 번들·Gold JSONL 내보내기로 Python 지식 DB 엔진과 연동
 - Python 엔진: `custom_security_kb/` (48개 테스트, 외부 런타임 의존성 없음)
 - 화면 재설계 프롬프트: `14_certthreatgraph_full_redesign_prompt.md`
+
+### ⑧ 문의 / 지원
+- 헤더·푸터의 `문의하기`에서 모달로 접수: 문의 유형, 이름, 회신 이메일, 제목, 내용
+- 문의 유형: 서비스 오류 / 일반 문의 / 사업 제휴 / 보안 신고
+- 서버가 Telegram Bot API로 관리자에게 알림 전송 (봇 토큰은 서버 환경 변수에만 보관)
+- 입력 검증·길이 제한·허니팟·IP 기준 rate limit 적용, 문의 원문은 서버에 저장하지 않음
+
+### ⑨ 사용 안내 팝업
+- 헤더·푸터의 `사용법`에서 서비스 개요, 주요 화면, 빠른 사용법, 데이터·보안 원칙을 한 번에 확인
+- 문의 모달과 상호 배타적으로 열려 안내 중 바로 문의로 이동 가능
 
 ---
 
@@ -289,15 +300,40 @@ Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.
 }
 ```
 
+### `POST /api/contact`
+문의를 접수하고 관리자 Telegram으로 알림을 전송합니다.
+
+```json
+// 요청
+{
+  "inquiryType": "서비스 오류",
+  "name": "홍길동",
+  "email": "hong@example.com",
+  "title": "로그 업로드 분석 오류",
+  "content": "로그 파일 업로드 후 분석 버튼을 누르면 오류가 발생합니다."
+}
+```
+
+응답: `{ "ok": true, "inquiryId": "INQ-..." }`
+
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` 가 없으면 `503`을 반환합니다.
+- 문의 원문은 서버에 저장하지 않고 Telegram 알림으로만 전달합니다.
+- 허니팟 필드(`website`)와 IP 기준 rate limit(10분 5회)이 적용됩니다.
+
 ### 오류 응답
 
 | HTTP | 의미 |
 | --- | --- |
-| 400 | 입력 누락 또는 `GEMINI_API_KEY` 미설정 |
+| 400 | 입력 누락/검증 실패 |
 | 403 | Gemini API 키 인증 실패 |
 | 404 | 온톨로지에 없는 기법 ID |
-| 429 | Gemini 요청 한도 초과 |
+| 429 | Gemini 요청 한도 또는 문의 접수 rate limit 초과 |
 | 500 | 분석 엔진 내부 오류 |
+| 502 | Telegram 문의 알림 전송 실패 |
+| 503 | Telegram 문의 알림 채널 미구성 |
+
+> `GEMINI_API_KEY`가 없으면 로그 분석은 Sigma/휴리스틱, 위협 모델링과 ATT&CK↔CAPEC 추론은
+> 로컬 온톨로지 폴백으로 응답합니다. 키가 있으면 Gemini 정밀 분석이 우선 사용됩니다.
 
 ---
 
@@ -346,7 +382,7 @@ npm run lint
 1. [vercel.com/new](https://vercel.com/new) → GitHub 저장소 `kjh9171/cert_ThreatGraph-SecOps` Import
 2. Framework Preset: **Vite** (자동 감지)
 3. Build Command `npm run build`, Output Directory `dist` (자동 감지)
-4. **Environment Variables**: `GEMINI_API_KEY` 등록 (Production / Preview / Development)
+4. **Environment Variables**: `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` 등록 (Production / Preview / Development)
 5. Deploy
 
 ### 방법 B. Vercel CLI
@@ -380,8 +416,10 @@ vercel --prod   # 프로덕션 배포
 
 | 이름 | 필수 | 기본값 | 설명 |
 | --- | --- | --- | --- |
-| `GEMINI_API_KEY` | ✅ | — | Gemini API 키. AI 분석 엔드포인트에서 사용 |
+| `GEMINI_API_KEY` | ⬜ | — | Gemini API 키. 있으면 AI 정밀 분석, 없으면 로컬 온톨로지/Sigma 폴백 |
 | `GEMINI_MODEL` | ⬜ | `gemini-4-hydrogen` | 사용할 Gemini 모델 ID |
+| `TELEGRAM_BOT_TOKEN` | ⬜ | — | 문의 알림용 Telegram Bot API 토큰 (**서버 전용**) |
+| `TELEGRAM_CHAT_ID` | ⬜ | — | 문의 알림을 받을 관리자 Telegram chat ID |
 | `PORT` | ⬜ | `3000` | 로컬 서버 포트 |
 | `NODE_ENV` | ⬜ | — | `production`이면 dist 정적 서빙, 아니면 Vite 미들웨어 |
 
@@ -392,9 +430,10 @@ vercel --prod   # 프로덕션 배포
 | 영역 | 적용 내용 |
 | --- | --- |
 | 시크릿 관리 | API 키는 서버 런타임 환경 변수로만 접근, 프론트엔드 번들에 미포함 |
-| 입력 검증 | JSON body 2MB 제한, 필수 입력 검증, 로그 라인 최대 25건 처리 |
+| 입력 검증 | JSON body 2MB 제한, 필수 입력 검증, 로그 라인 최대 25건 처리, 문의 폼 서버 검증·rate limit·허니팟 |
 | 최소 권한 | 로그 분석은 읽기 전용 분류, DB/시스템 명령 실행 없음 |
 | 데이터 최소화 | 로그는 요청 처리 중에만 사용하며 서버에 영속 저장하지 않음 (인메모리 데모 구조) |
+| 문의 데이터 | 이름·이메일·문의 내용은 Telegram 관리자 알림으로만 전송하고 서버에 저장하지 않음 |
 | 공급망 | lockfile 고정, `npm audit` 0 취약점 기준 유지 |
 | 프롬프트 격리 | 로그 원문은 JSON 스키마로 구조화된 출력만 강제하는 분석 프롬프트 내 데이터로 전달 |
 

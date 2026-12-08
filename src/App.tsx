@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Database,
   GitBranch,
   Grid,
+  MessageSquare,
   Moon,
   Shield,
   ShieldAlert,
@@ -37,6 +39,8 @@ import { DetectionKillChainView } from './components/DetectionKillChainView';
 import { LogCollectionView } from './components/LogCollectionView';
 import { LogAnalysisView } from './components/LogAnalysisView';
 import { DataLabelingKBView } from './components/DataLabelingKBView';
+import { ContactInquiryModal } from './components/ContactInquiryModal';
+import { ServiceGuideModal } from './components/ServiceGuideModal';
 import { maskSensitive, sha256Hex } from './lib/kbEngine';
 import { DEMO_MODE } from './lib/runtimeMode';
 
@@ -106,6 +110,17 @@ export default function App() {
     DEMO_MODE ? INITIAL_LABEL_OVERRIDES : {}
   );
   const [kbRecords, setKbRecords] = useState<CustomKnowledgeRecord[]>([]);
+  const [isContactOpen, setIsContactOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+
+  const openGuideModal = () => {
+    setIsContactOpen(false);
+    setIsGuideOpen(true);
+  };
+  const openContactModal = () => {
+    setIsGuideOpen(false);
+    setIsContactOpen(true);
+  };
 
   useEffect(() => {
     const root = document.documentElement;
@@ -150,16 +165,20 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ techniqueId }),
       });
-      const data = await resp.json();
+      const data = (await resp.json()) as {
+        error?: string;
+        bridgeSummaryKo?: string;
+        candidates?: Array<{
+          capecId: string;
+          confidence: number;
+          rationaleKo: string;
+        }>;
+      };
       if (!resp.ok) {
         throw new Error(data.error || 'CAPEC 추론 보완에 실패했습니다.');
       }
 
-      const candidates = (data.candidates ?? []) as Array<{
-        capecId: string;
-        confidence: number;
-        rationaleKo: string;
-      }>;
+      const candidates = data.candidates ?? [];
       const inferredIds = candidates.map((c) => c.capecId);
       const topConfidence = candidates[0]?.confidence ?? 87;
 
@@ -179,7 +198,9 @@ export default function App() {
 
       setToast({
         type: 'success',
-        message: `${techniqueId} 매핑 공백을 Gemini 추론으로 ${inferredIds.join(', ')}에 연결했습니다 (${topConfidence}% 신뢰도).`,
+        message: `${techniqueId} → ${inferredIds.join(', ')} (${topConfidence}%): ${
+          data.bridgeSummaryKo ?? 'CAPEC 유사도 추론을 완료했습니다.'
+        }`,
       });
     } catch (err) {
       setToast({
@@ -342,6 +363,24 @@ export default function App() {
             )}
             <button
               type="button"
+              onClick={openGuideModal}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <BookOpen className="h-4 w-4" />
+              <span className="hidden sm:inline">사용법</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openContactModal}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <MessageSquare className="h-4 w-4" />
+              <span className="hidden sm:inline">문의하기</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setIsDark((d) => !d)}
               className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="테마 전환"
@@ -443,7 +482,7 @@ export default function App() {
                 </span>
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                매핑 공백 구간 Gemini 유사도 추론 보완
+                매핑 공백 구간 CAPEC 유사도 추론 보완
               </div>
             </div>
 
@@ -538,7 +577,48 @@ export default function App() {
             />
           )}
         </main>
+
+        <footer className="border-t border-slate-200 px-4 py-4 dark:border-slate-800 lg:px-6">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="space-y-0.5">
+              <div className="font-medium text-slate-600 dark:text-slate-300">
+                ThreatGraph SecOps — 공격자의 목표(ATT&amp;CK)와 약점(CAPEC·CWE)을 하나의 그래프로 연결합니다.
+              </div>
+              <div>© {new Date().getFullYear()} ThreatGraph SecOps. All rights reserved.</div>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={openGuideModal}
+                className="text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+              >
+                사용법
+              </button>
+              <button
+                type="button"
+                onClick={openContactModal}
+                className="text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+              >
+                문의하기
+              </button>
+              <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                ATT&amp;CK v16 · CAPEC v3.9 · CWE · STIX 2.1
+              </span>
+            </div>
+          </div>
+        </footer>
       </div>
+
+      <ServiceGuideModal
+        open={isGuideOpen}
+        onClose={() => setIsGuideOpen(false)}
+        onOpenContact={openContactModal}
+      />
+
+      <ContactInquiryModal
+        open={isContactOpen}
+        onClose={() => setIsContactOpen(false)}
+      />
     </div>
   );
 }

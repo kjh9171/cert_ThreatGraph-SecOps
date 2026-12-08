@@ -318,6 +318,8 @@ Output:
 `GEMINI_API_KEY`가 없거나 타임아웃이 발생해도
 Sigma 룰 + 로컬 `searchSimilar` 결과로 폴백해 `AI_PRELABELED`를 정상 생성.
 API 응답에 `usedFallback: true` 포함. 500 에러로 전체 요청을 실패시키지 말 것.
+위협 모델링(`/api/threat-model`)과 ATT&CK↔CAPEC 추론(`/api/infer-mapping`)도
+로컬 온톨로지 폴백 결과를 반환해 메뉴가 빈 화면/오류로 남지 않게 한다.
 
 ### Edge Case 2: PII
 

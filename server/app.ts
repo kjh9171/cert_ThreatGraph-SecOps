@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import express, { type Express } from 'express';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import {
@@ -11,14 +12,29 @@ import {
 } from '../src/data/knowledgeBase.ts';
 import type {
   AnalyzedEvent,
+  ContactInquiry,
   DeviceCategory,
+  InquiryType,
   LogCollectionBatch,
   LogFormat,
   LogSourceType,
+  ThreatModelItem,
+  ThreatModelResult,
 } from '../src/types/security.ts';
 import { maskPII } from './utils/piiMasker.ts';
+import {
+  formatInquiryMessage,
+  sendTelegramMessage,
+} from './services/telegramNotifier.ts';
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+
+const INQUIRY_TYPES: readonly InquiryType[] = [
+  '서비스 오류',
+  '일반 문의',
+  '사업 제휴',
+  '보안 신고',
+];
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -161,6 +177,253 @@ function heuristicClassify(line: string, lineIndex: number): LineClassification 
   };
 }
 
+interface LocalThreatSeed {
+  keyword: RegExp;
+  attackId: string;
+  targetComponent: string;
+  attackPathKo: string;
+  controlKo: string;
+  pipelineStage: ThreatModelItem['pipelineStage'];
+  verificationRule: string;
+  severity: ThreatModelItem['severity'];
+  likelihoodScore: number;
+}
+
+const LOCAL_THREAT_SEEDS: LocalThreatSeed[] = [
+  {
+    keyword: /waf|nginx|ingress|api|express|spring|web|http|graphql/i,
+    attackId: 'T1190',
+    targetComponent: 'Public API / Ingress',
+    attackPathKo: '외부 입력이 Ingress·API 계층으로 유입되어 입력 검증 우회를 시도',
+    controlKo: 'Prepared Statement, 스키마 기반 입력 검증, WAF SQLi/XSS 룰, 요청 크기·rate limit',
+    pipelineStage: 'SAST / Code',
+    verificationRule: 'Semgrep taint-mode + OWASP ZAP active scan',
+    severity: 'high',
+    likelihoodScore: 84,
+  },
+  {
+    keyword: /jwt|oauth|auth|login|session|token/i,
+    attackId: 'T1550',
+    targetComponent: 'Auth / Token Service',
+    attackPathKo: '탈취한 세션·JWT를 재사용해 인증 경계를 우회',
+    controlKo: '짧은 TTL·토큰 회전, audience/issuer 검증, MFA, 토큰 재사용 탐지',
+    pipelineStage: 'Design / Threat Model',
+    verificationRule: 'JWT 라이브러리 설정 리뷰 + 인가 통합 테스트',
+    severity: 'high',
+    likelihoodScore: 78,
+  },
+  {
+    keyword: /postgres|rds|database|db|sql|pgaudit|redis|mongo/i,
+    attackId: 'T1213',
+    targetComponent: 'Data Store (PostgreSQL/RDS)',
+    attackPathKo: '과도한 DB 권한 또는 감사 로그 미비로 대량 데이터 조회',
+    controlKo: '최소 권한 계정, pgaudit, 저장 시 암호화(KMS), 쿼리 파라미터화',
+    pipelineStage: 'DAST / Runtime',
+    verificationRule: 'pgaudit 로그 룰 + DB 권한 회귀 테스트',
+    severity: 'critical',
+    likelihoodScore: 86,
+  },
+  {
+    keyword: /k8s|kubernetes|eks|container|docker|pod|helm/i,
+    attackId: 'T1611',
+    targetComponent: 'Kubernetes Workload',
+    attackPathKo: '과도한 Pod 권한·호스트 네임스페이스로 컨테이너 탈출',
+    controlKo: 'PSS restricted, runAsNonRoot, seccomp, hostPath/privileged 금지, RBAC 최소화',
+    pipelineStage: 'IaC / Container',
+    verificationRule: 'Kyverno 정책 + kube-bench + Trivy',
+    severity: 'critical',
+    likelihoodScore: 74,
+  },
+  {
+    keyword: /s3|bucket|storage|object/i,
+    attackId: 'T1530',
+    targetComponent: 'Object Storage (S3)',
+    attackPathKo: '퍼블릭 버킷·과도한 IAM 정책으로 저장 데이터 수집',
+    controlKo: 'Block Public Access, SSE-KMS, 버킷 정책 최소화, 접근 로그',
+    pipelineStage: 'IaC / Container',
+    verificationRule: 'Checkov S3 룰 + IAM Access Analyzer',
+    severity: 'high',
+    likelihoodScore: 70,
+  },
+  {
+    keyword: /ci|cd|github|actions|jenkins|gitlab|supply|npm|pip|dependency/i,
+    attackId: 'T1195',
+    targetComponent: 'CI/CD Supply Chain',
+    attackPathKo: '신뢰되지 않은 액션·의존성으로 빌드 파이프라인 침해',
+    controlKo: '액션 SHA 고정, OIDC 단기 자격 증명, lockfile, SBOM·서명(cosign)',
+    pipelineStage: 'IaC / Container',
+    verificationRule: 'Dependabot + Scorecard + cosign verify',
+    severity: 'high',
+    likelihoodScore: 68,
+  },
+  {
+    keyword: /imds|metadata|credential|secret|vault|kms|iam/i,
+    attackId: 'T1552',
+    targetComponent: 'Cloud Credentials / IMDS',
+    attackPathKo: '메타데이터·환경변수에서 자격 증명 탈취 후 권한 상승',
+    controlKo: 'IMDSv2 강제, hop limit 1, 단기 STS, 시크릿 매니저, 워크로드 아이덴티티',
+    pipelineStage: 'Design / Threat Model',
+    verificationRule: 'IAM Access Analyzer + 시크릿 스캐닝(gitleaks)',
+    severity: 'critical',
+    likelihoodScore: 80,
+  },
+  {
+    keyword: /egress|dns|proxy|gateway|outbound/i,
+    attackId: 'T1071',
+    targetComponent: 'Egress / DNS',
+    attackPathKo: '애플리케이션 계층 C2·DNS 터널링으로 외부 통신',
+    controlKo: 'Egress allowlist, DNS logging, TLS inspection, 비콘 주기 탐지',
+    pipelineStage: 'DAST / Runtime',
+    verificationRule: 'Sigma C2 룰 + egress 정책 테스트',
+    severity: 'medium',
+    likelihoodScore: 60,
+  },
+];
+
+/**
+ * Gemini 미구성/호출 실패 시에도 위협 모델링 화면이 결과를 얻도록 하는
+ * 로컬 온톨로지 기반 폴백. 지정된 아키텍처 키워드에 맞는 위협을 우선 선택한다.
+ */
+export function buildLocalThreatModel(input: {
+  serviceName?: string;
+  architectureText: string;
+  techStack?: string[];
+  complianceTarget?: string;
+}): ThreatModelResult {
+  const haystack = `${input.architectureText} ${(input.techStack ?? []).join(' ')}`;
+  const matched = LOCAL_THREAT_SEEDS.filter((seed) => seed.keyword.test(haystack));
+  const seeds = [...matched];
+  for (const seed of LOCAL_THREAT_SEEDS) {
+    if (seeds.length >= 6) break;
+    if (!seeds.includes(seed)) seeds.push(seed);
+  }
+
+  const threats: ThreatModelItem[] = seeds.slice(0, 8).map((seed, index) => {
+    const technique = ATTACK_TECHNIQUES.find((item) => item.id === seed.attackId);
+    const capecId = technique?.capecIds[0] ?? '';
+    const capec = CAPEC_PATTERNS.find((item) => item.id === capecId);
+    const cweId = capec?.cweIds[0] ?? '';
+    const cwe = CWE_WEAKNESSES.find((item) => item.id === cweId);
+    const tactic = ATTACK_TACTICS.find((item) => item.id === technique?.tacticId);
+    return {
+      id: `TM-LOCAL-${String(index + 1).padStart(2, '0')}`,
+      tacticId: tactic?.id ?? 'TA0001',
+      tacticNameKo: tactic?.nameKo ?? '초기 침투',
+      attackId: technique?.id ?? seed.attackId,
+      attackName: technique?.name ?? seed.attackId,
+      capecId: capec?.id ?? '',
+      capecName: capec?.name ?? 'Unmapped',
+      cweId: cwe?.id ?? '',
+      cweName: cwe?.name ?? 'Unmapped',
+      targetComponent: seed.targetComponent,
+      severity: seed.severity,
+      likelihoodScore: seed.likelihoodScore,
+      attackPathKo: `${seed.attackPathKo} → ${technique?.nameKo ?? seed.attackId}(${
+        capec?.nameKo ?? 'CAPEC 미매핑'
+      }) → ${cwe?.nameKo ?? 'CWE 미매핑'}`,
+      devsecopsControlKo: seed.controlKo,
+      pipelineStage: seed.pipelineStage,
+      verificationRule: seed.verificationRule,
+    };
+  });
+
+  const serviceName = input.serviceName?.trim() || 'Target Cloud Service';
+  const overallRiskScore = Math.min(
+    100,
+    Math.round(
+      threats.reduce((sum, threat) => sum + threat.likelihoodScore, 0) /
+        Math.max(1, threats.length)
+    )
+  );
+  return {
+    serviceName,
+    architectureSummaryKo: `${serviceName}의 공개 입력·인증·데이터 저장소·클라우드/CI-CD 경계를 기준으로 ${threats.length}개 위협을 로컬 온톨로지(ATT&CK v16 × CAPEC v3.9 × CWE)로 도출했습니다.${
+      input.complianceTarget ? ` 규제 기준: ${input.complianceTarget}.` : ''
+    } Gemini API가 구성된 경우 더 정밀한 LLM 분석 결과가 우선 사용됩니다.`,
+    overallRiskScore,
+    analyzedAt: new Date().toISOString(),
+    threats,
+    devsecopsChecklist: [
+      {
+        stage: 'Design / Threat Model',
+        actionKo: '신뢰 경계·데이터 흐름도 기준 STRIDE와 ATT&CK 전술 매핑',
+        toolRecommendation: 'OWASP Threat Dragon',
+        priority: 'high',
+      },
+      {
+        stage: 'SAST / Code',
+        actionKo: '입력 검증·파라미터화 쿼리·출력 인코딩 규칙을 CI에 강제',
+        toolRecommendation: 'Semgrep + CodeQL',
+        priority: 'high',
+      },
+      {
+        stage: 'IaC / Container',
+        actionKo: '컨테이너 비권한·최소 RBAC·시크릿 분리 정책 검증',
+        toolRecommendation: 'Checkov + Kyverno + Trivy',
+        priority: 'medium',
+      },
+      {
+        stage: 'DAST / Runtime',
+        actionKo: 'WAF·감사 로그 기반 Sigma 룰과 킬체인 상관분석 운영',
+        toolRecommendation: 'OWASP ZAP + Sigma',
+        priority: 'medium',
+      },
+    ],
+  };
+}
+
+/**
+ * Gemini 미구성/호출 실패 시 ATT&CK↔CAPEC 매핑 후보를 로컬 온톨로지에서 찾는다.
+ * 직접 연결 → CWE 중첩 → 카탈로그 순으로 신뢰도를 낮춰 제안한다.
+ */
+export function buildLocalMappingCandidates(techniqueId: string): {
+  techniqueId: string;
+  bridgeSummaryKo: string;
+  candidates: Array<{
+    capecId: string;
+    capecName: string;
+    confidence: number;
+    relatedCweIds: string[];
+    rationaleKo: string;
+  }>;
+} {
+  const technique = ATTACK_TECHNIQUES.find((item) => item.id === techniqueId);
+  if (!technique) {
+    return {
+      techniqueId,
+      bridgeSummaryKo: '대상 ATT&CK 기법을 로컬 온톨로지에서 찾지 못했습니다.',
+      candidates: [],
+    };
+  }
+  const direct = CAPEC_PATTERNS.filter((capec) => capec.attackIds.includes(technique.id));
+  const knownCwes = new Set(
+    CAPEC_PATTERNS.filter((capec) => technique.capecIds.includes(capec.id)).flatMap(
+      (capec) => capec.cweIds
+    )
+  );
+  const related = CAPEC_PATTERNS.filter(
+    (capec) =>
+      !technique.capecIds.includes(capec.id) &&
+      capec.cweIds.some((cwe) => knownCwes.has(cwe))
+  );
+  const pool = direct.length > 0 ? direct : related.length > 0 ? related : CAPEC_PATTERNS;
+  const confidence = direct.length > 0 ? 72 : related.length > 0 ? 55 : 35;
+  return {
+    techniqueId: technique.id,
+    bridgeSummaryKo:
+      direct.length > 0
+        ? 'Gemini 미구성: 로컬 온톨로지의 직접 ATT&CK↔CAPEC 연결을 사용했습니다.'
+        : 'Gemini 미구성: CWE 중첩 기반 로컬 후보입니다. 분석가 검토가 필요합니다.',
+    candidates: pool.slice(0, 2).map((capec) => ({
+      capecId: capec.id,
+      capecName: capec.name,
+      confidence,
+      relatedCweIds: capec.cweIds,
+      rationaleKo: `${technique.id}(${technique.nameKo})와 ${capec.nameKo}의 실행 약점·CWE 연관성을 로컬 카탈로그에서 비교했습니다.`,
+    })),
+  };
+}
+
 /**
  * API 전용 Express 앱을 생성합니다.
  * - 로컬 실행: server.ts 에서 Vite(개발) 또는 dist 정적 서빙(프로덕션)과 결합
@@ -190,7 +453,12 @@ export function createApiApp(): Express {
         return;
       }
 
-      const ai = getGeminiClient();
+      let ai: GoogleGenAI | null = null;
+      try {
+        ai = getGeminiClient();
+      } catch {
+        ai = null;
+      }
 
       const validTactics = ATTACK_TACTICS.map((t) => `${t.id}(${t.nameKo})`).join(', ');
       const validTechniques = ATTACK_TECHNIQUES.map((t) => `${t.id}:${t.name}`).join(', ');
@@ -228,64 +496,75 @@ ${safeArchitectureText}
 4. overallRiskScore는 0~100 정수로 산출하세요.
 `;
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              serviceName: { type: Type.STRING },
-              architectureSummaryKo: { type: Type.STRING },
-              overallRiskScore: { type: Type.INTEGER },
-              threats: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    tacticId: { type: Type.STRING },
-                    tacticNameKo: { type: Type.STRING },
-                    attackId: { type: Type.STRING },
-                    attackName: { type: Type.STRING },
-                    capecId: { type: Type.STRING },
-                    capecName: { type: Type.STRING },
-                    cweId: { type: Type.STRING },
-                    cweName: { type: Type.STRING },
-                    targetComponent: { type: Type.STRING },
-                    severity: { type: Type.STRING },
-                    likelihoodScore: { type: Type.INTEGER },
-                    attackPathKo: { type: Type.STRING },
-                    devsecopsControlKo: { type: Type.STRING },
-                    pipelineStage: { type: Type.STRING },
-                    verificationRule: { type: Type.STRING },
+      if (ai) {
+        try {
+          const response = await ai.models.generateContent({
+            model: GEMINI_MODEL,
+            contents: prompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  serviceName: { type: Type.STRING },
+                  architectureSummaryKo: { type: Type.STRING },
+                  overallRiskScore: { type: Type.INTEGER },
+                  threats: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        tacticId: { type: Type.STRING },
+                        tacticNameKo: { type: Type.STRING },
+                        attackId: { type: Type.STRING },
+                        attackName: { type: Type.STRING },
+                        capecId: { type: Type.STRING },
+                        capecName: { type: Type.STRING },
+                        cweId: { type: Type.STRING },
+                        cweName: { type: Type.STRING },
+                        targetComponent: { type: Type.STRING },
+                        severity: { type: Type.STRING },
+                        likelihoodScore: { type: Type.INTEGER },
+                        attackPathKo: { type: Type.STRING },
+                        devsecopsControlKo: { type: Type.STRING },
+                        pipelineStage: { type: Type.STRING },
+                        verificationRule: { type: Type.STRING },
+                      },
+                    },
                   },
-                },
-              },
-              devsecopsChecklist: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    stage: { type: Type.STRING },
-                    actionKo: { type: Type.STRING },
-                    toolRecommendation: { type: Type.STRING },
-                    priority: { type: Type.STRING },
+                  devsecopsChecklist: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        stage: { type: Type.STRING },
+                        actionKo: { type: Type.STRING },
+                        toolRecommendation: { type: Type.STRING },
+                        priority: { type: Type.STRING },
+                      },
+                    },
                   },
                 },
               },
             },
-          },
-        },
-      });
+          });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
-      res.json({
-        ...parsed,
-        analyzedAt: new Date().toISOString(),
-      });
+          const parsed = JSON.parse((response.text ?? '{}').trim());
+          res.json({
+            ...parsed,
+            analyzedAt: new Date().toISOString(),
+          });
+          return;
+        } catch (err) {
+          console.error('[threat-model] Gemini 분석 실패, 로컬 온톨로지 폴백으로 전환:', err);
+        }
+      }
+
+      res.json(
+        buildLocalThreatModel({ serviceName, architectureText, techStack, complianceTarget })
+      );
     } catch (err) {
       const { status, message } = formatGeminiError(err);
       res.status(status).json({ error: message });
@@ -550,7 +829,7 @@ ${preparedLines
         });
       }
 
-      const batchId = `BATCH-${Date.now().toString().slice(-5)}`;
+      const batchId = `BATCH-${randomUUID().slice(0, 8).toUpperCase()}`;
       const uniqueTacticsInBatch = new Set(llmResults.map((r) => r.tacticId));
       const isBatchKillChain = uniqueTacticsInBatch.size >= 2;
 
@@ -586,7 +865,7 @@ ${preparedLines
         const resolvedIp = item.inferred.extractedIp || sourceIp?.trim() || '198.51.100.77';
 
         return {
-          id: `EVT-${Date.now().toString().slice(-4)}-${idx + 1}`,
+          id: `EVT-${randomUUID().slice(0, 8).toUpperCase()}-${idx + 1}`,
           timestamp: resolvedTimestamp,
           sourceType: item.inferred.sourceType,
           deviceCategory: item.inferred.deviceCategory,
@@ -610,7 +889,9 @@ ${preparedLines
           suppressionReason: suppressedAsNoise
             ? '단일 저신호/차단 이벤트이며 연쇄 킬체인이 형성되지 않아 알림 피로도 방지 정책으로 억제됨'
             : undefined,
-          killChainId: isBatchKillChain ? `KC-${Date.now().toString().slice(-4)}` : undefined,
+          killChainId: isBatchKillChain
+            ? `KC-${randomUUID().slice(0, 8).toUpperCase()}`
+            : undefined,
           reasoningKo: llm?.reasoningKo || sigma?.descriptionKo || '이기종 로그 시맨틱 분류 완료',
         };
       });
@@ -655,7 +936,12 @@ ${preparedLines
         return;
       }
 
-      const ai = getGeminiClient();
+      let ai: GoogleGenAI | null = null;
+      try {
+        ai = getGeminiClient();
+      } catch {
+        ai = null;
+      }
       const capecCatalog = CAPEC_PATTERNS.map(
         (c) => `${c.id} | ${c.name} (${c.nameKo}) | CWE: ${c.cweIds.join(',')} | ${c.descriptionKo}`
       ).join('\n');
@@ -672,40 +958,135 @@ MITRE ATT&CK과 CAPEC 간의 공식 매핑 테이블에는 1:1 매핑이 누락�
 ${capecCatalog}
 `;
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              techniqueId: { type: Type.STRING },
-              bridgeSummaryKo: { type: Type.STRING },
-              candidates: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    capecId: { type: Type.STRING },
-                    capecName: { type: Type.STRING },
-                    confidence: { type: Type.INTEGER },
-                    relatedCweIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-                    rationaleKo: { type: Type.STRING },
+      if (ai) {
+        try {
+          const response = await ai.models.generateContent({
+            model: GEMINI_MODEL,
+            contents: prompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  techniqueId: { type: Type.STRING },
+                  bridgeSummaryKo: { type: Type.STRING },
+                  candidates: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        capecId: { type: Type.STRING },
+                        capecName: { type: Type.STRING },
+                        confidence: { type: Type.INTEGER },
+                        relatedCweIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        rationaleKo: { type: Type.STRING },
+                      },
+                    },
                   },
                 },
               },
             },
-          },
-        },
-      });
+          });
+          const result = JSON.parse((response.text ?? '{}').trim());
+          res.json(result);
+          return;
+        } catch (err) {
+          console.error('[infer-mapping] Gemini 추론 실패, 로컬 온톨로지 폴백으로 전환:', err);
+        }
+      }
 
-      const result = JSON.parse((response.text ?? '{}').trim());
-      res.json(result);
+      res.json(buildLocalMappingCandidates(technique.id));
     } catch (err) {
       const { status, message } = formatGeminiError(err);
       res.status(status).json({ error: message });
+    }
+  });
+
+  // 4. 문의 접수 → 관리자 Telegram 알림
+  const contactAttempts = new Map<string, number[]>();
+  app.post('/api/contact', async (req, res) => {
+    const body = (req.body ?? {}) as Partial<ContactInquiry> & { website?: unknown };
+    const readString = (value: unknown): string =>
+      typeof value === 'string' ? value.trim() : '';
+
+    // 허니팟: 봇이 채우는 숨김 필드가 채워지면 전송하지 않고 성공처럼 응답한다.
+    if (readString(body.website)) {
+      res.json({ ok: true, inquiryId: 'INQ-FILTERED' });
+      return;
+    }
+
+    const inquiryType = INQUIRY_TYPES.includes(body.inquiryType as InquiryType)
+      ? (body.inquiryType as InquiryType)
+      : null;
+    const name = readString(body.name);
+    const email = readString(body.email);
+    const title = readString(body.title);
+    const content = readString(body.content);
+
+    const errors: string[] = [];
+    if (!inquiryType) errors.push('문의 유형을 선택하세요.');
+    if (name.length < 1 || name.length > 100) errors.push('이름은 1~100자로 입력하세요.');
+    if (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.push('회신받을 이메일 주소를 확인하세요.');
+    }
+    if (title.length < 2 || title.length > 200) errors.push('제목은 2~200자로 입력하세요.');
+    if (content.length < 10 || content.length > 5000) {
+      errors.push('문의 내용은 10~5000자로 입력하세요.');
+    }
+    if (errors.length > 0 || !inquiryType) {
+      res.status(400).json({ ok: false, error: errors.join(' ') });
+      return;
+    }
+
+    const forwarded = req.headers['x-forwarded-for'];
+    const forwardedIp = Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0];
+    const clientIp = forwardedIp?.trim() || req.ip || 'unknown';
+    const now = Date.now();
+    const windowMs = 10 * 60 * 1000;
+    const recent = (contactAttempts.get(clientIp) ?? []).filter((at) => now - at < windowMs);
+    if (recent.length >= 5) {
+      res.status(429).json({
+        ok: false,
+        error: '문의 접수가 너무 많습니다. 10분 후 다시 시도해 주세요.',
+      });
+      return;
+    }
+    recent.push(now);
+    contactAttempts.set(clientIp, recent);
+
+    const botToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
+    const chatId = process.env.TELEGRAM_CHAT_ID ?? '';
+    if (!botToken || !chatId) {
+      res.status(503).json({
+        ok: false,
+        error: '문의 접수 채널이 아직 구성되지 않았습니다. 관리자에게 직접 연락해 주세요.',
+      });
+      return;
+    }
+
+    const inquiryId = `INQ-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const inquiry: ContactInquiry = { inquiryType, name, email, title, content };
+    const message = formatInquiryMessage(inquiry, inquiryId, new Date().toISOString());
+
+    try {
+      const result = await sendTelegramMessage({ botToken, chatId }, message);
+      if (!result.ok) {
+        console.error(`[contact] ${inquiryId} Telegram 전송 실패: ${result.error}`);
+        res.status(502).json({
+          ok: false,
+          error: '문의 전송에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+        });
+        return;
+      }
+      console.info(`[contact] ${inquiryId} 접수 및 Telegram 알림 전송 완료`);
+      res.json({ ok: true, inquiryId });
+    } catch {
+      console.error(`[contact] ${inquiryId} Telegram 알림 처리 중 예외 발생`);
+      res.status(502).json({
+        ok: false,
+        error: '문의 전송에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+      });
     }
   });
 

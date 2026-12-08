@@ -31,7 +31,12 @@ import type {
   LogSourceType,
 } from '../types/security';
 import { DEMO_MODE } from '../lib/runtimeMode';
-import { detectLogFormat, LOG_FILE_ACCEPT, LOG_FORMAT_OPTIONS } from '../lib/logFormats';
+import {
+  detectLogFormat,
+  LOG_FILE_ACCEPT,
+  LOG_FORMAT_OPTIONS,
+  MAX_LOG_FILE_BYTES,
+} from '../lib/logFormats';
 
 interface DetectionKillChainViewProps {
   events: AnalyzedEvent[];
@@ -165,6 +170,10 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
   };
 
   const handleFileUpload = async (file: File) => {
+    if (file.size > MAX_LOG_FILE_BYTES) {
+      setError('로그 파일은 1.5MB 이하만 업로드할 수 있습니다.');
+      return;
+    }
     try {
       const text = await file.text();
       setRawLogs(text);
