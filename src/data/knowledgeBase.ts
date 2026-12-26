@@ -1597,6 +1597,43 @@ export const INITIAL_EVENTS: AnalyzedEvent[] = [
   },
 ];
 
+/** 데모 시드의 기준 시각(첫 이벤트 timestamp)과 동일하게 맞춘다. */
+const DEMO_SEED_ANCHOR_ISO = '2026-12-06T22:12:04Z';
+
+function shiftIsoTimestamp(iso: string, deltaMs: number): string {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? iso : new Date(time + deltaMs).toISOString();
+}
+
+/**
+ * 데모 모드 전용: 시드 이벤트/배치 시각을 "지금" 기준으로 이동한다.
+ *
+ * 시드 데이터가 작성 시점(2026-12-06)에 고정되어 있으면 위험도 지수의
+ * 시간 감쇠(반감기 6시간)·조회 기간 필터(24시간/7일) 데모가 항상 0점으로
+ * 표시된다. 상대 시간 관계는 그대로 유지한 채 전체 이주만 수행한다.
+ */
+export function getDemoSeedData(): {
+  events: AnalyzedEvent[];
+  batches: LogCollectionBatch[];
+} {
+  const deltaMs = Date.now() - Date.parse(DEMO_SEED_ANCHOR_ISO);
+  if (!Number.isFinite(deltaMs) || deltaMs <= 0) {
+    return { events: INITIAL_EVENTS, batches: INITIAL_BATCHES };
+  }
+  return {
+    events: INITIAL_EVENTS.map((event) => ({
+      ...event,
+      timestamp: shiftIsoTimestamp(event.timestamp, deltaMs),
+    })),
+    batches: INITIAL_BATCHES.map((batch) => ({
+      ...batch,
+      periodStart: shiftIsoTimestamp(batch.periodStart, deltaMs),
+      periodEnd: shiftIsoTimestamp(batch.periodEnd, deltaMs),
+      ingestedAt: shiftIsoTimestamp(batch.ingestedAt, deltaMs),
+    })),
+  };
+}
+
 export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] {
   const activeEvents = events.filter((e) => !e.suppressedAsNoise);
   const byIp = new Map<string, AnalyzedEvent[]>();

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Clock3,
   Database,
+  Eye,
   Filter,
   Network,
   ShieldCheck,
@@ -16,6 +17,9 @@ import {
   labelBadgeClass,
   severityLabel,
 } from '../lib/eventEnrichment';
+import { buildRiskExplanation, type RiskExplanation } from '../lib/riskExplainer';
+import { OrgRiskScoreCard } from './OrgRiskScoreCard';
+import { XaiEvidenceDrawer } from './XaiEvidenceDrawer';
 
 interface LogAnalysisViewProps {
   events: AnalyzedEvent[];
@@ -56,6 +60,8 @@ interface PortStat {
 
 interface AttackFlow {
   id: string;
+  /** 이 흐름의 대표(최고 위험) 이벤트 ID — XAI 드로어 진입점 */
+  eventId: string;
   srcIp: string;
   assetName: string;
   port: number;
@@ -76,11 +82,18 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
   onNavigateToLabeling,
 }) => {
   const [labelFilter, setLabelFilter] = useState<'ALL' | LabelStatus>('ALL');
+  const [xaiEventId, setXaiEventId] = useState<string | null>(null);
 
   const enriched = useMemo(
     () => enrichEvents(events, assets, labelOverrides),
     [events, assets, labelOverrides]
   );
+
+  const xaiExplanation = useMemo<RiskExplanation | null>(() => {
+    if (!xaiEventId) return null;
+    const event = enriched.find((item) => item.id === xaiEventId);
+    return event ? buildRiskExplanation(event, new Date()) : null;
+  }, [xaiEventId, enriched]);
 
   const filtered = useMemo(
     () => (labelFilter === 'ALL' ? enriched : enriched.filter((event) => event.labelStatus === labelFilter)),
@@ -144,6 +157,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
       if (!current) {
         grouped.set(key, {
           id: key,
+          eventId: event.id,
           srcIp: event.srcIp,
           assetName: event.dstAsset.name,
           port: event.dstPort,
@@ -157,7 +171,10 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
         });
       } else {
         current.count += 1;
-        current.maxRisk = Math.max(current.maxRisk, event.riskScore);
+        if (event.riskScore > current.maxRisk) {
+          current.maxRisk = event.riskScore;
+          current.eventId = event.id;
+        }
         if (LABEL_RANK[event.labelStatus] > LABEL_RANK[current.labelStatus]) {
           current.labelStatus = event.labelStatus;
         }
@@ -182,7 +199,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
             로그 분석 &amp; 공격 흐름
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            수집 로그를 자산 중요도로 가중하고, 시계열·포트·5단계 공격 흐름·라벨 상태로 분석합니다.
+            수집 로그를 자산 중요도로 가중하고, 조직 위험도 지수·시계열·포트·5단계 공격 흐름·라벨 상태·XAI 근거를 함께 분석합니다.
           </p>
         </div>
         <button
@@ -194,6 +211,8 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
           데이터 라벨링 &amp; 지식 DB
         </button>
       </section>
+
+      <OrgRiskScoreCard events={enriched} />
 
       <section className="grid grid-cols-2 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
         {[
@@ -319,6 +338,15 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                     <span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${labelBadgeClass(flow.labelStatus)}`}>
                       {flow.labelStatus}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setXaiEventId(flow.eventId)}
+                      title="이 흐름 대표 이벤트의 XAI 근거 보기"
+                      className="inline-flex items-center gap-1 rounded border border-blue-200 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40"
+                    >
+                      <Eye className="h-3 w-3" />
+                      XAI
+                    </button>
                   </div>
                 </header>
                 <div className="flex items-stretch gap-1">
@@ -434,6 +462,13 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                     <td className="whitespace-nowrap px-3 py-2 text-right">
                       <button
                         type="button"
+                        onClick={() => setXaiEventId(event.id)}
+                        className="mr-1 rounded border border-blue-200 px-2 py-1 text-[10px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40"
+                      >
+                        XAI 근거
+                      </button>
+                      <button
+                        type="button"
                         disabled={event.labelStatus === 'GOLD' || event.labelStatus === 'BENIGN'}
                         onClick={() => onPromoteGold(event.id)}
                         className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800"
@@ -455,6 +490,12 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
           </table>
         </div>
       </section>
+
+      <XaiEvidenceDrawer
+        open={xaiEventId !== null && xaiExplanation !== null}
+        explanation={xaiExplanation}
+        onClose={() => setXaiEventId(null)}
+      />
     </div>
   );
 };

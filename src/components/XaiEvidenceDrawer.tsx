@@ -1,0 +1,269 @@
+/**
+ * XAI 근거 상세 슬라이드오버 드로어.
+ *
+ * 위협 이벤트 클릭 시 우측에서 열리며 점수 분해, 자연어 판정 요약,
+ * XSS 안전 페이로드 하이라이트, 키워드/기여도 차트, 권고 조치 체크리스트를 표시한다.
+ */
+import React, { useEffect } from 'react';
+import { CheckCircle2, ListChecks, ShieldAlert, X } from 'lucide-react';
+import type { RiskExplanation } from '../lib/riskExplainer';
+import { familyLabel } from '../lib/riskExplainer';
+import { RISK_LEVEL_META, resolveRiskLevel } from '../lib/riskScore';
+import { formatTimestamp } from '../lib/eventEnrichment';
+import { SafePayloadViewer } from './SafePayloadViewer';
+
+interface XaiEvidenceDrawerProps {
+  open: boolean;
+  explanation: RiskExplanation | null;
+  onClose: () => void;
+}
+
+const BreakdownRow: React.FC<{ label: string; formula: string; value: string }> = ({
+  label,
+  formula,
+  value,
+}) => (
+  <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-1.5 last:border-b-0 dark:border-slate-800">
+    <div className="min-w-0">
+      <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">{label}</div>
+      <div className="truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">{formula}</div>
+    </div>
+    <div className="shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+      {value}
+    </div>
+  </div>
+);
+
+const MiniBar: React.FC<{
+  label: string;
+  ratio: number;
+  valueText: string;
+  barClass: string;
+}> = ({ label, ratio, valueText, barClass }) => (
+  <div className="space-y-1">
+    <div className="flex items-center justify-between gap-2 text-[10px]">
+      <span className="truncate font-mono text-slate-600 dark:text-slate-300" title={label}>
+        {label}
+      </span>
+      <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">{valueText}</span>
+    </div>
+    <div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+      <div
+        className={`h-full rounded-full ${barClass}`}
+        style={{ width: `${Math.max(2, Math.min(100, ratio * 100))}%` }}
+      />
+    </div>
+  </div>
+);
+
+export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
+  open,
+  explanation,
+  onClose,
+}) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open || !explanation) return null;
+
+  const { breakdown } = explanation;
+  const level = resolveRiskLevel(breakdown.eventScore);
+  const levelMeta = RISK_LEVEL_META[level];
+  const factorMax = Math.max(0.001, ...explanation.charts.scoreFactors.values);
+  const keywordMax = Math.max(0.001, ...explanation.charts.keywordImportance.values);
+
+  return (
+    <div className="fixed inset-0 z-50">
+      <div
+        className="absolute inset-0 bg-slate-950/40 backdrop-blur-[1px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="XAI 근거 상세"
+        className="absolute right-0 top-0 flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <div className="flex min-w-0 items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                XAI 근거 상세
+              </div>
+              <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                {explanation.eventId} · {explanation.attackId} · {explanation.capecId || '-'} ·{' '}
+                {explanation.cweId || '-'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="닫기"
+            className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-4">
+          {/* 판정 요약 */}
+          <section className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${levelMeta.badgeClass}`}
+              >
+                {levelMeta.labelKo} ({level})
+              </span>
+              <span className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                {familyLabel(explanation.family)}
+              </span>
+              <span className="ml-auto font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                {breakdown.eventScore.toFixed(1)}
+                <span className="ml-1 text-[10px] font-normal text-slate-400">점 기여</span>
+              </span>
+            </div>
+            <p className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-[11px] leading-relaxed text-slate-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-slate-300">
+              {explanation.summaryText}
+            </p>
+            <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+              {explanation.srcIp} → {explanation.assetName}:{explanation.dstPort} ·{' '}
+              {formatTimestamp(explanation.timestamp)}
+            </div>
+          </section>
+
+          {/* 점수 분해 */}
+          <section className="space-y-1.5">
+            <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+              점수 분해 (Risk Score Breakdown)
+            </h4>
+            <div className="rounded-lg border border-slate-200 px-3 py-1 dark:border-slate-800">
+              <BreakdownRow
+                label="공격 심각도 (S_attack)"
+                formula="baseSeverity × 2.5"
+                value={`${breakdown.baseScore.toFixed(1)}점`}
+              />
+              <BreakdownRow
+                label="AI 신뢰도 (C_model)"
+                formula="detection confidence"
+                value={`×${breakdown.confidence.toFixed(2)}`}
+              />
+              <BreakdownRow
+                label="응답코드 계수 (M_status)"
+                formula={
+                  breakdown.statusCode !== null
+                    ? `HTTP ${breakdown.statusCode}`
+                    : '응답코드 미확인 → 중립'
+                }
+                value={`×${breakdown.statusMultiplier.toFixed(1)}`}
+              />
+              <BreakdownRow
+                label="자산 중요도 (M_asset)"
+                formula={explanation.assetName}
+                value={`×${breakdown.assetMultiplier.toFixed(2)}`}
+              />
+              <BreakdownRow
+                label="시간 감쇠 (e^-λΔt)"
+                formula={`경과 ${breakdown.hoursElapsed.toFixed(1)}h · 반감기 6h`}
+                value={`×${breakdown.timeDecay.toFixed(3)}`}
+              />
+              <BreakdownRow
+                label="최종 개별 기여도 (E_i)"
+                formula="S × C × M_status × M_asset × 감쇠"
+                value={`${breakdown.eventScore.toFixed(1)}점`}
+              />
+            </div>
+          </section>
+
+          {/* 점수 산출 기여도 차트 */}
+          <section className="space-y-2">
+            <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+              점수 산출 기여도 추이
+            </h4>
+            <div className="space-y-2">
+              {explanation.charts.scoreFactors.labels.map((label, index) => (
+                <MiniBar
+                  key={label}
+                  label={label}
+                  ratio={explanation.charts.scoreFactors.values[index] / factorMax}
+                  valueText={explanation.charts.scoreFactors.values[index].toFixed(2)}
+                  barClass="bg-blue-500 dark:bg-blue-400"
+                />
+              ))}
+            </div>
+          </section>
+
+          {/* 원본 페이로드 하이라이트 */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                원본 페이로드 (XSS 안전 하이라이트)
+              </h4>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                하이라이트 {explanation.highlights.length}개
+              </span>
+            </div>
+            <SafePayloadViewer payload={explanation.payload} highlights={explanation.highlights} />
+            {explanation.highlights.length === 0 && (
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                탐지된 서명 키워드가 없습니다. 행동 패턴 기반으로 판정되었습니다.
+              </p>
+            )}
+          </section>
+
+          {/* 키워드별 중요도 차트 */}
+          {explanation.charts.keywordImportance.labels.length > 0 && (
+            <section className="space-y-2">
+              <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                키워드별 중요도 (상위 8)
+              </h4>
+              <div className="space-y-2">
+                {explanation.charts.keywordImportance.labels.map((label, index) => (
+                  <MiniBar
+                    key={`${label}-${index}`}
+                    label={label}
+                    ratio={explanation.charts.keywordImportance.values[index] / keywordMax}
+                    valueText={explanation.charts.keywordImportance.values[index].toFixed(1)}
+                    barClass="bg-red-500/80 dark:bg-red-400/70"
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 권고 조치 */}
+          <section className="space-y-2">
+            <h4 className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+              <ListChecks className="h-3.5 w-3.5 text-slate-400" />
+              권고 조치 체크리스트
+            </h4>
+            <ul className="space-y-1.5">
+              {explanation.recommendedActions.map((action) => (
+                <li
+                  key={action}
+                  className="flex items-start gap-2 rounded-lg border border-slate-200 p-2.5 text-[11px] leading-relaxed text-slate-700 dark:border-slate-800 dark:text-slate-300"
+                >
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>{action}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <p className="border-t border-slate-100 pt-3 text-[10px] leading-relaxed text-slate-400 dark:border-slate-800 dark:text-slate-500">
+            휴리스틱 서명 기반 설명입니다. 운영 환경에서는 SHAP/LIME 워커 산출물
+            (xai_explanations)을 동일 스키마로 대체하여 사용할 수 있습니다.
+          </p>
+        </div>
+      </aside>
+    </div>
+  );
+};

@@ -18,10 +18,9 @@ import {
 import {
   ATTACK_TECHNIQUES,
   DEFAULT_LOG_COLLECTORS,
-  INITIAL_BATCHES,
-  INITIAL_EVENTS,
   MONITORED_ASSETS,
   computeKillChains,
+  getDemoSeedData,
 } from './data/knowledgeBase';
 import type {
   AnalyzedEvent,
@@ -85,6 +84,10 @@ const INITIAL_LABEL_OVERRIDES: Record<string, LabelStatus> = {
   'EVT-9011': 'GOLD',
 };
 
+// 데모 모드에서만 시드 시각을 "지금" 기준으로 이주시킨다(상대 시간 관계는 유지).
+// 시간 감쇠·조회 기간 기반 지표(위험도 지수 등)가 데모에서도 동작하기 위함이다.
+const DEMO_SEED = DEMO_MODE ? getDemoSeedData() : null;
+
 export default function App() {
   const [activeSection, setActiveSection] = useState<ActiveSection>('navigator');
   const [isDark, setIsDark] = useState(false);
@@ -94,8 +97,8 @@ export default function App() {
   const [collectors, setCollectors] = useState<LogCollectorConfig[]>(
     DEMO_MODE ? DEFAULT_LOG_COLLECTORS : []
   );
-  const [events, setEvents] = useState<AnalyzedEvent[]>(DEMO_MODE ? INITIAL_EVENTS : []);
-  const [batches, setBatches] = useState<LogCollectionBatch[]>(DEMO_MODE ? INITIAL_BATCHES : []);
+  const [events, setEvents] = useState<AnalyzedEvent[]>(DEMO_SEED?.events ?? []);
+  const [batches, setBatches] = useState<LogCollectionBatch[]>(DEMO_SEED?.batches ?? []);
   const [threatModel, setThreatModel] = useState<ThreatModelResult | null>(null);
   const [inferringId, setInferringId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
