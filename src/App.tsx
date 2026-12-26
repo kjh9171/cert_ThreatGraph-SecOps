@@ -42,6 +42,7 @@ import { DataLabelingKBView } from './components/DataLabelingKBView';
 import { ContactInquiryModal } from './components/ContactInquiryModal';
 import { ServiceGuideModal } from './components/ServiceGuideModal';
 import { maskSensitive, sha256Hex } from './lib/kbEngine';
+import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
 
 type ActiveSection =
@@ -253,6 +254,16 @@ export default function App() {
     setToast({
       type: 'success',
       message: `[${batch.name}] ${newEvents.length}건 정규화 완료 (활성 경보 ${activeAdded}건 · 노이즈 억제 ${suppressedAdded}건 · 장비군: ${batch.deviceCategories.join(', ')})`,
+    });
+  };
+
+  // 데모 전용: 다단계 킬체인·집중 공격을 포함한 샘플 이벤트 24건을 생성한다.
+  const handleSeedSampleEvents = () => {
+    const generated = generateSampleCampaign({ count: 24 });
+    setEvents((prev) => [...generated, ...prev]);
+    setToast({
+      type: 'success',
+      message: `샘플 공격 이벤트 ${generated.length}건을 생성했습니다 (다단계 킬체인·동일 IP 집중 공격 포함).`,
     });
   };
 
@@ -578,6 +589,7 @@ export default function App() {
               labelOverrides={labelOverrides}
               onPromoteGold={handlePromoteGold}
               onNavigateToLabeling={() => setActiveSection('data-labeling')}
+              onSeedSampleEvents={DEMO_MODE ? handleSeedSampleEvents : undefined}
             />
           )}
 

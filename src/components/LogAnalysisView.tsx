@@ -4,9 +4,11 @@ import {
   ArrowRight,
   Clock3,
   Database,
+  Dices,
   Eye,
   Filter,
   Network,
+  Printer,
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import {
 } from '../lib/eventEnrichment';
 import { buildRiskExplanation, type RiskExplanation } from '../lib/riskExplainer';
 import { OrgRiskScoreCard } from './OrgRiskScoreCard';
+import { RiskReportView } from './RiskReportView';
 import { XaiEvidenceDrawer } from './XaiEvidenceDrawer';
 
 interface LogAnalysisViewProps {
@@ -27,6 +30,8 @@ interface LogAnalysisViewProps {
   labelOverrides: Record<string, LabelStatus>;
   onPromoteGold: (eventId: string) => void;
   onNavigateToLabeling: () => void;
+  /** 데모 모드 전용: 샘플 공격 캠페인(킬체인·집중 공격 포함) 생성. 미지정 시 버튼 미노출 */
+  onSeedSampleEvents?: () => void;
 }
 
 const LABEL_FILTERS: Array<'ALL' | LabelStatus> = [
@@ -80,9 +85,11 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
   labelOverrides,
   onPromoteGold,
   onNavigateToLabeling,
+  onSeedSampleEvents,
 }) => {
   const [labelFilter, setLabelFilter] = useState<'ALL' | LabelStatus>('ALL');
   const [xaiEventId, setXaiEventId] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
 
   const enriched = useMemo(
     () => enrichEvents(events, assets, labelOverrides),
@@ -202,14 +209,35 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
             수집 로그를 자산 중요도로 가중하고, 조직 위험도 지수·시계열·포트·5단계 공격 흐름·라벨 상태·XAI 근거를 함께 분석합니다.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onNavigateToLabeling}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-        >
-          <Database className="h-3.5 w-3.5" />
-          데이터 라벨링 &amp; 지식 DB
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSeedSampleEvents && (
+            <button
+              type="button"
+              onClick={onSeedSampleEvents}
+              title="다단계 킬체인·집중 공격을 포함한 샘플 이벤트 24건을 생성합니다 (데모 전용)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Dices className="h-3.5 w-3.5" />
+              데모 이벤트 생성
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setReportOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-300 dark:hover:bg-blue-950/40"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            리포트 출력 (PDF)
+          </button>
+          <button
+            type="button"
+            onClick={onNavigateToLabeling}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            <Database className="h-3.5 w-3.5" />
+            데이터 라벨링 &amp; 지식 DB
+          </button>
+        </div>
       </section>
 
       <OrgRiskScoreCard events={enriched} />
@@ -495,6 +523,13 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
         open={xaiEventId !== null && xaiExplanation !== null}
         explanation={xaiExplanation}
         onClose={() => setXaiEventId(null)}
+      />
+
+      <RiskReportView
+        open={reportOpen}
+        enriched={enriched}
+        rawEvents={events}
+        onClose={() => setReportOpen(false)}
       />
     </div>
   );
