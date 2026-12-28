@@ -78,7 +78,7 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
           <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
             조직 위험도 지수 (Risk Score)
           </h3>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             위협 심각도 × AI 신뢰도 × 시간 감쇠(반감기 6h) × 공격 집중도 · 0~100 정규화
           </p>
         </div>
@@ -91,7 +91,7 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
                   key={window.label}
                   type="button"
                   onClick={() => setWindowHours(window.hours)}
-                  className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
+                  className={`rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
                     active
                       ? 'bg-blue-600 text-white'
                       : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
@@ -106,7 +106,7 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
             <button
               type="button"
               onClick={onExplain}
-              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/70"
+              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/70"
             >
               산출 근거 보기
             </button>
@@ -135,12 +135,12 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
               </span>
               <span className="text-xs text-slate-400 dark:text-slate-500">/ 100</span>
               <span
-                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${levelMeta.badgeClass}`}
+                className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${levelMeta.badgeClass}`}
               >
                 {levelMeta.labelKo} · {result.level}
               </span>
             </div>
-            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
               {formatWindowLabel(result)} · {result.eventCount}건 반영
             </span>
           </div>
@@ -159,7 +159,7 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
               />
             ))}
           </div>
-          <div className="flex justify-between text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
+          <div className="flex justify-between text-xs tabular-nums text-slate-400 dark:text-slate-500">
             <span>0 안전</span>
             <span>30 주의</span>
             <span>60 경계</span>
@@ -167,7 +167,7 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
             <span>100</span>
           </div>
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             권장 대응: <span className="font-medium text-slate-700 dark:text-slate-300">{levelMeta.actionKo}</span>
           </p>
         </div>
@@ -175,32 +175,32 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
         {/* 보조 지표 */}
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
           <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
-            <div className="text-[10px] text-slate-500 dark:text-slate-400">공격 집중도 (Burst)</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">공격 집중도 (Burst)</div>
             <div
               className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100"
               title={result.burstReasons.join('\n') || '집중도 보너스 없음'}
             >
               ×{result.burstMultiplier.toFixed(2)}
             </div>
-            <div className="truncate text-[10px] text-slate-400 dark:text-slate-500">
+            <div className="truncate text-xs text-slate-400 dark:text-slate-500">
               {result.burstReasons[0] ?? '보너스 없음'}
             </div>
           </div>
           <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
-            <div className="text-[10px] text-slate-500 dark:text-slate-400">최다 공격 유형</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">최다 공격 유형</div>
             <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
               {result.topAttackType ?? '-'}
             </div>
-            <div className="truncate text-[10px] text-slate-400 dark:text-slate-500">
+            <div className="truncate text-xs text-slate-400 dark:text-slate-500">
               기여 합계 {result.topAttackScore.toFixed(1)}점
             </div>
           </div>
           <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
-            <div className="text-[10px] text-slate-500 dark:text-slate-400">Raw Score (K={result.saturationK})</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Raw Score (K={result.saturationK})</div>
             <div className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
               {result.adjustedRawScore.toFixed(1)}
             </div>
-            <div className="truncate text-[10px] text-slate-400 dark:text-slate-500">
+            <div className="truncate text-xs text-slate-400 dark:text-slate-500">
               포화 함수 100×(1-e^-R/K) 적용 전
             </div>
           </div>
@@ -208,7 +208,7 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
       </div>
 
       {result.eventCount === 0 && (
-        <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+        <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
           {result.totalEventCount > 0
             ? `${formatWindowLabel(result)}에 탐지된 이벤트가 없습니다. 전체 ${result.totalEventCount}건은 기간 필터 또는 시간 감쇠(반감기 6시간)로 반영에서 제외되었습니다.`
             : '선택한 기간에 탐지된 이벤트가 없습니다. 로그를 업로드하면 위험도가 자동 산출됩니다.'}

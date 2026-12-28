@@ -14,7 +14,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "sync:attack": "tsx scripts/sync-attack-catalog.ts",
+    "check:attack": "tsx scripts/check-attack-ids.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

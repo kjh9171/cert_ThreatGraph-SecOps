@@ -147,7 +147,7 @@ export const IngestionStatusView: React.FC<Props> = ({
                   <span className="font-medium text-slate-800 dark:text-slate-100">{r.name}</span>
                   <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{r.sourceType} · {draftFor(r).format.toUpperCase()}</span>
                   <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">최근 수집 {r.lastCollectedCount ?? events.filter((e) => e.sourceType === r.sourceType).length}건 · {r.lastCollectedAt ?? '실시간'}</span>
-                  <span className={`ml-auto rounded border px-1.5 py-0.5 text-[11px] font-semibold ${enabled ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'}`}>
+                  <span className={`ml-auto rounded border px-1.5 py-0.5 text-xs font-semibold ${enabled ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'}`}>
                     {enabled ? '수집중' : '일시정지'}
                   </span>
                   <button type="button" onClick={() => { const next = !enabled; setPaused((p) => ({ ...p, [r.id]: !next })); setDraft(r.id, { ...draftFor(r), enabled: next }); onToggleCollector(r.id, next); }}
@@ -243,9 +243,9 @@ export const IngestionStatusView: React.FC<Props> = ({
                   <tr key={e.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800/60 dark:hover:bg-slate-800/40" onClick={() => setDetailId(e.id)}>
                     <td className="whitespace-nowrap py-2.5 pr-3 font-mono text-xs tabular-nums">{formatTimestamp(e.timestamp)}</td>
                     <td className="py-2.5 pr-3 font-mono text-xs">{e.srcIp} → {e.dstAsset.name}:{e.dstPort}</td>
-                    <td className="py-2.5 pr-3"><span className="font-medium">{e.attackType}</span> <span className="font-mono text-[11px] text-slate-400">{e.attackId}</span></td>
+                    <td className="py-2.5 pr-3"><span className="font-medium">{e.attackType}</span> <span className="font-mono text-xs text-slate-400">{e.attackId}</span></td>
                     <td className="py-2.5 pr-3 font-mono text-xs">{e.sourceType}</td>
-                    <td className="py-2.5 pr-3"><span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${labelBadgeClass(e.labelStatus)}`}>{e.labelStatus}</span></td>
+                    <td className="py-2.5 pr-3"><span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${labelBadgeClass(e.labelStatus)}`}>{e.labelStatus}</span></td>
                     <td className="py-2.5">
                       <button type="button" onClick={(ev) => { ev.stopPropagation(); setDetailId(e.id); }} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
                         <Eye className="h-3.5 w-3.5" /> Raw 보기
@@ -279,7 +279,7 @@ export const IngestionStatusView: React.FC<Props> = ({
                 ['응답 코드', (() => { const s = extractStatusCode(detailEvent.rawLogMasked); return s !== null ? String(s) : '확인 불가'; })()],
               ].map(([k, v]) => (
                 <div key={k} className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
-                  <div className="text-[11px] font-semibold text-slate-400">{k}</div>
+                  <div className="text-xs font-semibold text-slate-400">{k}</div>
                   <div className="mt-0.5 font-mono text-xs">{v}</div>
                 </div>
               ))}

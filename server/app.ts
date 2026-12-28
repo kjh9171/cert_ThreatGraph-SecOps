@@ -515,6 +515,59 @@ export function buildLocalMappingCandidates(techniqueId: string): {
 export function createApiApp(): Express {
   const app = express();
 
+  // [F11] 보안 헤더 — Express 기본 X-Powered-By 헤더 제거 (서버 프레임워크 노출 억제)
+  app.disable('x-powered-by');
+
+  // [F11] 공통 보안 헤더 — 로컬/프로덕션 모두 적용.
+  // - X-Content-Type-Options: MIME 스니핑 방지 (nosniff)
+  // - X-Frame-Options: 클릭재킹(Clickjacking) 방지 — 대시보드는 iframe 임베드 불필요
+  // - Referrer-Policy: 외부 이동 시 쿼리/경로 정보 유출 최소화
+  // - Permissions-Policy: 카메라/마이크/지오로케이션 등 불필요한 브라우저 API 차단
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
+    );
+    next();
+  });
+
+  // [F11] CSP + HSTS — 프로덕션(NODE_ENV=production) 빌드에서만 강제.
+  // Vite 개발 서버에서는 inline 스타일/HMR 소켓 때문에 CSP가 동작을 깨므로 제외한다.
+  // - default-src 'self': 외부 리소스는 아래 명시 도메인만 허용
+  // - style-src 'unsafe-inline': React 인라인 style/전역 CSS 주입 사용으로 필요
+  // - font-src: index.html이 Google Fonts를 로드 (fonts.googleapis/gstatic)
+  // - img-src data:: 차트/아바타 등 data URI 이미지 허용
+  // - connect-src 'self': 동일 출처 API 호출만 허용 (외부 데이터 전송 차단)
+  // - frame-ancestors 'none': CSP 레벨 클릭재킹 차단 (X-Frame-Options와 중복 방어)
+  // - HSTS: 1년 + preload, HTTPS 강제
+  if (process.env.NODE_ENV === 'production') {
+    app.use((_req, res, next) => {
+      res.setHeader(
+        'Content-Security-Policy',
+        [
+          "default-src 'self'",
+          "script-src 'self'",
+          "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+          "font-src 'self' https://fonts.gstatic.com",
+          "img-src 'self' data: blob:",
+          "connect-src 'self'",
+          "object-src 'none'",
+          "base-uri 'self'",
+          "form-action 'self'",
+          "frame-ancestors 'none'",
+        ].join('; ')
+      );
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains; preload'
+      );
+      next();
+    });
+  }
+
   // [F02 수정] 전역 API 레이트리밋 — 모든 /api 경로에 IP 기준 슬라이딩 윈도우를 적용한다.
   // 한도/윈도우는 환경변수(API_RATE_LIMIT_MAX, API_RATE_LIMIT_WINDOW_MS)로 조정 가능하다.
   //

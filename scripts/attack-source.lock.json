@@ -1,0 +1,13 @@
+{
+  "releaseTag": "ATT&CK-v20.2",
+  "url": "https://github.com/mitre/cti/releases/download/ATT%26CK-v20.2/enterprise-attack.json",
+  "specVersion": "2.0",
+  "sha256": "82ad877c34aa191782b1792af212b0efdd01c6bbe3d11fb570ad6765138bec49",
+  "fetchedAt": "2026-12-28T11:28:05.771Z",
+  "objectCount": 26874,
+  "tacticCount": 15,
+  "techniqueCount": 867,
+  "subtechniqueCount": 497,
+  "deprecatedCount": 12,
+  "revokedCount": 149
+}

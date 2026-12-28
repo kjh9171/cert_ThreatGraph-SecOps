@@ -53,7 +53,7 @@ export const SafePayloadViewer: React.FC<SafePayloadViewerProps> = ({ payload, h
   }
 
   return (
-    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
+    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
       {segments.length > 0 ? segments : text || '(빈 페이로드)'}
     </pre>
   );

@@ -32,8 +32,8 @@ const BreakdownRow: React.FC<{ label: string; formula: string; value: string }> 
 }) => (
   <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-1.5 last:border-b-0 dark:border-slate-800">
     <div className="min-w-0">
-      <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">{label}</div>
-      <div className="truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">{formula}</div>
+      <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{label}</div>
+      <div className="truncate font-mono text-xs text-slate-400 dark:text-slate-500">{formula}</div>
     </div>
     <div className="shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
       {value}
@@ -48,7 +48,7 @@ const MiniBar: React.FC<{
   barClass: string;
 }> = ({ label, ratio, valueText, barClass }) => (
   <div className="space-y-1">
-    <div className="flex items-center justify-between gap-2 text-[10px]">
+    <div className="flex items-center justify-between gap-2 text-xs">
       <span className="truncate font-mono text-slate-600 dark:text-slate-300" title={label}>
         {label}
       </span>
@@ -108,7 +108,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
               <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                 XAI 근거 상세
               </div>
-              <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+              <div className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
                 {explanation.eventId} · {explanation.attackId} · {explanation.capecId || '-'} ·{' '}
                 {explanation.cweId || '-'}
               </div>
@@ -118,7 +118,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
             <button
               type="button"
               onClick={() => onOpenFullDetail(explanation.eventId)}
-              className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-700"
+              className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
             >
               전체 상세페이지로 열기
             </button>
@@ -138,22 +138,22 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
           <section className="space-y-2">
             <div className="flex items-center gap-2">
               <span
-                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${levelMeta.badgeClass}`}
+                className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${levelMeta.badgeClass}`}
               >
                 {levelMeta.labelKo} ({level})
               </span>
-              <span className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+              <span className="rounded border border-slate-200 px-1.5 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">
                 {familyLabel(explanation.family)}
               </span>
               <span className="ml-auto font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                 {breakdown.eventScore.toFixed(1)}
-                <span className="ml-1 text-[10px] font-normal text-slate-400">점 기여</span>
+                <span className="ml-1 text-xs font-normal text-slate-400">점 기여</span>
               </span>
             </div>
-            <p className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-[11px] leading-relaxed text-slate-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-slate-300">
+            <p className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-xs leading-relaxed text-slate-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-slate-300">
               {explanation.summaryText}
             </p>
-            <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+            <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
               {explanation.srcIp} → {explanation.assetName}:{explanation.dstPort} ·{' '}
               {formatTimestamp(explanation.timestamp)}
             </div>
@@ -162,18 +162,18 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
                 {onLabelEvent && (
                   <>
                     <button type="button" onClick={() => onLabelEvent(explanation.eventId, 'GOLD')}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700">
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
                       정탐 확정 (GOLD)
                     </button>
                     <button type="button" onClick={() => onLabelEvent(explanation.eventId, 'BENIGN')}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
                       오탐 처리 (BENIGN)
                     </button>
                   </>
                 )}
                 {onOpenHeatmap && (
                   <button type="button" onClick={() => onOpenHeatmap(explanation.attackId)}
-                    className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
                     히트맵 {explanation.attackId} 보기
                   </button>
                 )}
@@ -189,10 +189,10 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
             return (
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                  <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                     ATT&amp;CK 히트맵 맥락
                   </h4>
-                  <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                  <span className="font-mono text-xs text-slate-400 dark:text-slate-500">
                     {tactic?.id ?? '-'} · {tactic?.nameKo ?? ''}
                   </span>
                 </div>
@@ -201,10 +201,10 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
                     <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
                       <div className="flex items-baseline gap-2">
                         <span className="font-mono text-sm font-bold text-red-600 dark:text-red-400">{technique.id}</span>
-                        <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">{technique.nameKo}</span>
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">{technique.nameKo}</span>
                       </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{technique.descriptionKo}</p>
-                      <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px]">
+                      <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{technique.descriptionKo}</p>
+                      <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-xs">
                         <span className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 dark:border-slate-700 dark:text-slate-300">{explanation.attackId}</span>
                         <span className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 dark:border-slate-700 dark:text-slate-300">{explanation.capecId || 'CAPEC -'}</span>
                         <span className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 dark:border-slate-700 dark:text-slate-300">{explanation.cweId || 'CWE -'}</span>
@@ -215,7 +215,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
                     </div>
                     {sameTactic.length > 0 && (
                       <div>
-                        <div className="mb-1 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                        <div className="mb-1 text-xs font-medium text-slate-400 dark:text-slate-500">
                           동일 전술({tactic?.nameKo}) 기법 — 현재 이벤트 위치 강조
                         </div>
                         <div className="flex flex-wrap gap-1">
@@ -227,7 +227,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
                                 type="button"
                                 disabled={!onOpenHeatmap}
                                 onClick={() => onOpenHeatmap?.(t.id)}
-                                className={`rounded border px-1.5 py-1 font-mono text-[10px] font-semibold transition-colors ${
+                                className={`rounded border px-1.5 py-1 font-mono text-xs font-semibold transition-colors ${
                                   isCurrent
                                     ? 'border-red-400 bg-red-50 text-red-700 ring-1 ring-red-300 dark:border-red-700 dark:bg-red-950/50 dark:text-red-300 dark:ring-red-800'
                                     : 'border-slate-200 text-slate-500 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-blue-800 dark:hover:text-blue-300'
@@ -243,7 +243,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
                     )}
                   </>
                 ) : (
-                  <p className="rounded-lg border border-slate-200 p-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <p className="rounded-lg border border-slate-200 p-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     카탈로그에 등록되지 않은 기법입니다. ({explanation.attackId} · {explanation.capecId} · {explanation.cweId})
                   </p>
                 )}
@@ -253,7 +253,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
 
           {/* 점수 분해 */}
           <section className="space-y-1.5">
-            <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+            <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
               점수 분해 (Risk Score Breakdown)
             </h4>
             <div className="rounded-lg border border-slate-200 px-3 py-1 dark:border-slate-800">
@@ -296,7 +296,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
 
           {/* 점수 산출 기여도 차트 */}
           <section className="space-y-2">
-            <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+            <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
               점수 산출 기여도 추이
             </h4>
             <div className="space-y-2">
@@ -315,16 +315,16 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
           {/* 원본 페이로드 하이라이트 */}
           <section className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                 원본 페이로드 (XSS 안전 하이라이트)
               </h4>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+              <span className="text-xs text-slate-400 dark:text-slate-500">
                 하이라이트 {explanation.highlights.length}개
               </span>
             </div>
             <SafePayloadViewer payload={explanation.payload} highlights={explanation.highlights} />
             {explanation.highlights.length === 0 && (
-              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 탐지된 서명 키워드가 없습니다. 행동 패턴 기반으로 판정되었습니다.
               </p>
             )}
@@ -333,7 +333,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
           {/* 키워드별 중요도 차트 */}
           {explanation.charts.keywordImportance.labels.length > 0 && (
             <section className="space-y-2">
-              <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                 키워드별 중요도 (상위 8)
               </h4>
               <div className="space-y-2">
@@ -352,7 +352,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
 
           {/* 권고 조치 */}
           <section className="space-y-2">
-            <h4 className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+            <h4 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
               <ListChecks className="h-3.5 w-3.5 text-slate-400" />
               권고 조치 체크리스트
             </h4>
@@ -360,7 +360,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
               {explanation.recommendedActions.map((action) => (
                 <li
                   key={action}
-                  className="flex items-start gap-2 rounded-lg border border-slate-200 p-2.5 text-[11px] leading-relaxed text-slate-700 dark:border-slate-800 dark:text-slate-300"
+                  className="flex items-start gap-2 rounded-lg border border-slate-200 p-2.5 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:text-slate-300"
                 >
                   <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>{action}</span>
@@ -369,7 +369,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
             </ul>
           </section>
 
-          <p className="border-t border-slate-100 pt-3 text-[10px] leading-relaxed text-slate-400 dark:border-slate-800 dark:text-slate-500">
+          <p className="border-t border-slate-100 pt-3 text-xs leading-relaxed text-slate-400 dark:border-slate-800 dark:text-slate-500">
             휴리스틱 서명 기반 설명입니다. 운영 환경에서는 SHAP/LIME 워커 산출물
             (xai_explanations)을 동일 스키마로 대체하여 사용할 수 있습니다.
           </p>

@@ -394,7 +394,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                 value={periodStartFilter}
                 onChange={(e) => setPeriodStartFilter(e.target.value)}
                 aria-label="필터 시작 일시"
-                className="px-2 py-1 font-mono text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                className="px-2 py-1 font-mono text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
               />
               <span className="text-slate-400">~</span>
               <input
@@ -402,7 +402,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                 value={periodEndFilter}
                 onChange={(e) => setPeriodEndFilter(e.target.value)}
                 aria-label="필터 종료 일시"
-                className="px-2 py-1 font-mono text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                className="px-2 py-1 font-mono text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
               />
               {(deviceCategoryFilter !== 'all' || batchFilter !== 'all' || periodStartFilter || periodEndFilter) && (
                 <button
@@ -434,13 +434,13 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                 return (
                   <div key={tactic.id} className="flex flex-col gap-1.5">
                     <div className="pb-2 border-b border-slate-200 dark:border-slate-800">
-                      <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
                         {tactic.id}
                       </div>
                       <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate" title={tactic.name}>
                         {tactic.nameKo}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         {tactic.name}
                       </div>
                     </div>
@@ -461,17 +461,17 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                              <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
                                 {tech.id}
                               </span>
-                              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                                 {tech.capecIds.length}C
                               </span>
                             </div>
-                            <div className="text-[11px] font-medium text-slate-900 dark:text-slate-100 leading-snug mt-0.5 line-clamp-2">
+                            <div className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-snug mt-0.5 line-clamp-2">
                               {tech.nameKo}
                             </div>
-                            <div className={`text-[10px] font-medium mt-1 tabular-nums ${style.accentText}`}>
+                            <div className={`text-xs font-medium mt-1 tabular-nums ${style.accentText}`}>
                               {style.metricText}
                             </div>
                           </button>
@@ -511,7 +511,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                 </>
               )}
             </div>
-            <span className="font-mono text-[11px] tabular-nums">
+            <span className="font-mono text-xs tabular-nums">
               Techniques: {techniques.length} · CAPEC: {CAPEC_PATTERNS.length}
             </span>
           </div>
@@ -601,7 +601,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                     <button
                       type="button"
                       onClick={onNavigateToLogCollector}
-                      className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
                     >
                       상세 로그 보기
                     </button>
@@ -610,7 +610,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                     <button
                       type="button"
                       onClick={onNavigateToKnowledgeDb}
-                      className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+                      className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
                     >
                       지식 DB 라벨 검수
                     </button>
@@ -619,7 +619,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenTechniqueAnalysis(selectedTechId)}
-                      className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:underline"
+                      className="text-xs font-semibold text-blue-700 dark:text-blue-300 hover:underline"
                     >
                       위협 상세 분석 ({selectedTechId})
                     </button>
@@ -628,7 +628,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenTechniqueKillchain(selectedTechId)}
-                      className="text-[11px] font-medium text-red-600 dark:text-red-400 hover:underline"
+                      className="text-xs font-medium text-red-600 dark:text-red-400 hover:underline"
                     >
                       킬체인에서 보기
                     </button>
@@ -636,7 +636,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                 </div>
               </div>
               {selectedTechEvents.length === 0 ? (
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 py-2 px-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
+                <div className="text-xs text-slate-500 dark:text-slate-400 py-2 px-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
                   현재 필터 조건(장비군·기간)에서 탐지된 로그가 없습니다.
                 </div>
               ) : (
@@ -644,7 +644,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                   {selectedTechEvents.slice(0, 4).map((evt) => (
                     <div
                       key={evt.id}
-                      className="p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 text-[11px] space-y-0.5"
+                      className="p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 text-xs space-y-0.5"
                     >
                       <div className="flex items-center justify-between font-mono">
                         <span className="font-semibold text-slate-800 dark:text-slate-200">
@@ -654,7 +654,7 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                           {evt.assetRiskScore.toFixed(1)}점
                         </span>
                       </div>
-                      <div className="font-mono text-[10px] text-slate-600 dark:text-slate-400 truncate">
+                      <div className="font-mono text-xs text-slate-600 dark:text-slate-400 truncate">
                         {evt.rawLog}
                       </div>
                     </div>
@@ -680,14 +680,14 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                         <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">
                           {capec.id}
                         </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
                           심각도 {capec.severity} · 가능성 {capec.likelihood}
                         </span>
                       </div>
                       <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
                         {capec.nameKo} ({capec.name})
                       </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                      <div className="text-xs text-slate-600 dark:text-slate-400">
                         선행 조건: {capec.prerequisitesKo}
                       </div>
                     </div>
@@ -712,14 +712,14 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                         <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                           {cwe.id}
                         </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
                           {cwe.category}
                         </span>
                       </div>
                       <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
                         {cwe.nameKo}
                       </div>
-                      <div className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                      <div className="text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
                         <ArrowRight className="w-3 h-3 shrink-0" />
                         <span>{cwe.devsecopsGate}</span>
                       </div>

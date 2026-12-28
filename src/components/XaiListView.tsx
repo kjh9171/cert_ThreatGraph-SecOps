@@ -41,12 +41,12 @@ export const XaiListView: React.FC<{
                   className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm ${selected?.event.id === event.id ? 'border-blue-400 bg-blue-50/60 dark:border-blue-700 dark:bg-blue-950/30' : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50'}`}>
                   <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">{score.toFixed(1)}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{event.attackType} <span className="ml-1.5 font-mono text-[11px] text-slate-400">{event.id} · {event.attackId}</span></span>
-                    <span className="block truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">{event.srcIp} → {event.dstAsset.name}:{event.dstPort} · {formatTimestamp(event.timestamp)}</span>
+                    <span className="block truncate font-medium">{event.attackType} <span className="ml-1.5 font-mono text-xs text-slate-400">{event.id} · {event.attackId}</span></span>
+                    <span className="block truncate font-mono text-xs text-slate-500 dark:text-slate-400">{event.srcIp} → {event.dstAsset.name}:{event.dstPort} · {formatTimestamp(event.timestamp)}</span>
                   </span>
                   <span className="flex flex-col items-end gap-0.5">
-                    <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${labelBadgeClass(event.labelStatus)}`}>{event.labelStatus}</span>
-                    {event.labelStatus === 'BENIGN' && <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">Gold 오탐 검증됨</span>}
+                    <span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${labelBadgeClass(event.labelStatus)}`}>{event.labelStatus}</span>
+                    {event.labelStatus === 'BENIGN' && <span className="text-xs font-semibold text-slate-400 dark:text-slate-500">Gold 오탐 검증됨</span>}
                   </span>
                 </button>
               ))}
@@ -55,7 +55,7 @@ export const XaiListView: React.FC<{
               <div className="space-y-3 rounded-lg border border-slate-200 p-3 lg:col-span-2 dark:border-slate-800">
                 <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">선택 이벤트 요약</div>
                 <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200">{selected.event.reasoningKo}</p>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-slate-50 p-2 font-mono text-[11px] text-slate-700 dark:bg-slate-950 dark:text-slate-300">{selected.event.rawLogMasked}</pre>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-slate-50 p-2 font-mono text-xs text-slate-700 dark:bg-slate-950 dark:text-slate-300">{selected.event.rawLogMasked}</pre>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => onOpenXai(selected.event.id)} className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"><Eye className="h-3.5 w-3.5" /> XAI 근거 보기</button>
                   <button type="button" onClick={() => onOpenDetection(selected.event.id)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">전체 상세페이지</button>

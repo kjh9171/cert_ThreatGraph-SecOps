@@ -23,14 +23,18 @@ export const ATTACK_TACTICS: AttackTactic[] = [
   { id: 'TA0002', shortName: 'execution', name: 'Execution', nameKo: '실행', order: 2 },
   { id: 'TA0003', shortName: 'persistence', name: 'Persistence', nameKo: '지속성', order: 3 },
   { id: 'TA0004', shortName: 'privilege-escalation', name: 'Privilege Escalation', nameKo: '권한 상승', order: 4 },
-  { id: 'TA0005', shortName: 'defense-evasion', name: 'Defense Evasion', nameKo: '방어 회피', order: 5 },
-  { id: 'TA0006', shortName: 'credential-access', name: 'Credential Access', nameKo: '자격 증명 접근', order: 6 },
-  { id: 'TA0007', shortName: 'discovery', name: 'Discovery', nameKo: '탐색', order: 7 },
-  { id: 'TA0008', shortName: 'lateral-movement', name: 'Lateral Movement', nameKo: '측면 이동', order: 8 },
-  { id: 'TA0009', shortName: 'collection', name: 'Collection', nameKo: '수집', order: 9 },
-  { id: 'TA0011', shortName: 'command-and-control', name: 'Command & Control', nameKo: '명령 및 제어', order: 10 },
-  { id: 'TA0010', shortName: 'exfiltration', name: 'Exfiltration', nameKo: '유출', order: 11 },
-  { id: 'TA0040', shortName: 'impact', name: 'Impact', nameKo: '영향', order: 12 },
+  // [F10] ATT&CK v20.2에서 TA0005가 'Defense Evasion'(defense-evasion)에서
+  // 'Stealth'(stealth)로 개명되었다 — check:attack가 shortname 변경을 CI에서 차단한다.
+  { id: 'TA0005', shortName: 'stealth', name: 'Stealth', nameKo: '스텔스 (구 방어 회피)', order: 5 },
+  // [F10] ATT&CK v20.2에 신설된 전술 — T1562(Impair Defenses) 폐기에 따른 후속 전술.
+  { id: 'TA0112', shortName: 'defense-impairment', name: 'Defense Impairment', nameKo: '방어 무력화', order: 6 },
+  { id: 'TA0006', shortName: 'credential-access', name: 'Credential Access', nameKo: '자격 증명 접근', order: 7 },
+  { id: 'TA0007', shortName: 'discovery', name: 'Discovery', nameKo: '탐색', order: 8 },
+  { id: 'TA0008', shortName: 'lateral-movement', name: 'Lateral Movement', nameKo: '측면 이동', order: 9 },
+  { id: 'TA0009', shortName: 'collection', name: 'Collection', nameKo: '수집', order: 10 },
+  { id: 'TA0011', shortName: 'command-and-control', name: 'Command & Control', nameKo: '명령 및 제어', order: 11 },
+  { id: 'TA0010', shortName: 'exfiltration', name: 'Exfiltration', nameKo: '유출', order: 12 },
+  { id: 'TA0040', shortName: 'impact', name: 'Impact', nameKo: '영향', order: 13 },
 ];
 
 export const ATTACK_TECHNIQUES: AttackTechnique[] = [
@@ -187,14 +191,19 @@ export const ATTACK_TECHNIQUES: AttackTechnique[] = [
     capecIds: ['CAPEC-13'],
   },
   {
-    id: 'T1562',
-    tacticId: 'TA0005',
-    name: 'Impair Defenses',
-    nameKo: '보안 로깅 및 방어 체계 무력화',
-    descriptionKo: 'CloudTrail 로깅 중단, Falco/WAF 에이전트 종료 등으로 탐지 가시성을 제거합니다.',
-    platforms: ['Cloud', 'Linux', 'Containers'],
+    // [F10] T1562(Impair Defenses)는 ATT&CK v20.2에서 공식 취소(revoked)되어
+    // 후속 기법 T1685(Disable or Modify Tools)·신설 전술 TA0112(defense-impairment)로
+    // 대체되었다. check:attack 스크립트가 이 정합성을 CI에서 강제한다.
+    id: 'T1685',
+    tacticId: 'TA0112',
+    name: 'Disable or Modify Tools',
+    nameKo: '보안 도구 비활성화 또는 변조',
+    descriptionKo:
+      'EDR·IDS·안티바이러스·로그 수집 에이전트 등 보안 도구를 비활성화하거나 변조하여 탐지 및 방어 기능을 무력화합니다.',
+    platforms: ['Linux', 'Windows', 'macOS', 'Containers', 'ESXi', 'IaaS', 'Network Devices'],
     mappingStatus: 'unmapped',
-    mappingNoteKo: '클라우드 방어 무력화 영역의 CAPEC 매핑 공백 — LLM 추론 보완 대상',
+    mappingNoteKo:
+      'T1562 폐기(v20.2)로 이관된 방어 무력화 영역 — CAPEC 매핑 공백, LLM 추론 보완 대상',
     capecIds: [],
   },
   // Credential Access
@@ -896,6 +905,11 @@ export const CVE_RECORDS: CveRecord[] = [
 export const SIGMA_RULES: SigmaRule[] = [
   {
     id: 'SIG-WAF-001',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'SQL Injection Union/Boolean Probe in WAF HTTP Payload',
     sourceType: 'WAF',
     deviceCategory: '단일 보안장비',
@@ -909,6 +923,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-WAF-002',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'SSRF Cloud Metadata (169.254.169.254) Access Attempt',
     sourceType: 'WAF',
     deviceCategory: '단일 보안장비',
@@ -922,6 +941,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-LIN-003',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Suspicious Shell Execution & Ingress Tool Download',
     sourceType: 'Linux-Audit',
     deviceCategory: '서버/클라우드',
@@ -935,6 +959,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-K8S-004',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Kubernetes Privileged Exec or HostPath Escape Attempt',
     sourceType: 'K8s-Audit',
     deviceCategory: '서버/클라우드',
@@ -948,6 +977,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-CLD-005',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'CloudTrail Stolen IAM Role Lateral Access / S3 Enumeration',
     sourceType: 'CloudTrail',
     deviceCategory: '서버/클라우드',
@@ -961,6 +995,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-NGX-006',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Path Traversal or Web Shell Upload Probe',
     sourceType: 'Nginx',
     deviceCategory: '서버/클라우드',
@@ -974,6 +1013,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-FW-007',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'NGFW / IPS Exploit Signature & Lateral Port Sweep',
     sourceType: 'Firewall/IPS',
     deviceCategory: '단일 보안장비',
@@ -987,6 +1031,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-NET-008',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'DNS Tunneling & Suspicious Outbound C2 Beaconing Flow',
     sourceType: 'Network-Flow',
     deviceCategory: '네트워크 장비',
@@ -1000,6 +1049,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-DB-009',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Database Audit Bulk Dump, COPY PROGRAM & Privilege Grant',
     sourceType: 'DB-Audit',
     deviceCategory: '데이터베이스',
@@ -1013,6 +1067,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-WIN-010',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Windows Event / Sysmon Encoded PowerShell & LSASS Access',
     sourceType: 'Windows-Event',
     deviceCategory: '서버/클라우드',
@@ -1026,6 +1085,11 @@ export const SIGMA_RULES: SigmaRule[] = [
   },
   {
     id: 'SIG-SIEM-011',
+    // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
+    // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
+    author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
+    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'SIEM CEF / Correlation Alert Forwarding (Multi-Source)',
     sourceType: 'SIEM-CEF',
     deviceCategory: 'SIEM 장비',

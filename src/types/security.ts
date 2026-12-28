@@ -79,6 +79,12 @@ export type LogSourceType =
 export interface SigmaRule {
   id: string;
   title: string;
+  /** [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자(매칭 화면·리포트에 표시) */
+  author: string;
+  /** [F10] 규칙 라이선스(SPDX가 아닌 사내 정책 표기 — LICENSE 파일 도입 시 일괄 갱신) */
+  license: string;
+  /** [F10] 규칙 원본 저장소 URL(리포트에 표시) */
+  source: string;
   sourceType: LogSourceType;
   deviceCategory: DeviceCategory;
   level: SeverityLevel;

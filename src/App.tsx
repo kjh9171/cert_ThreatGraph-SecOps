@@ -9,6 +9,7 @@ import {
   Grid,
   LayoutDashboard,
   Loader2,
+  Menu,
   MessageSquare,
   Moon,
   ScanSearch,
@@ -32,6 +33,9 @@ import {
   computeKillChains,
   getDemoSeedData,
 } from './data/knowledgeBase';
+// [F10] 버전 핀이 걸린 공식 ATT&CK 카탈로그 메타데이터 — 화면 버전 표기와
+// 데이터 버전(attackCatalogMeta.ts)의 일치를 보장하는 단일 진실 공급원.
+import { ATTACK_CATALOG_META } from './data/generated/attackCatalogMeta';
 import type {
   AnalyzedEvent,
   ApiKeyRecord,
@@ -121,28 +125,43 @@ type ActiveSection =
 
 type NavItem = { id: ActiveSection; label: string; sub: string; icon: React.FC<{ className?: string }> };
 
+// [F11] 메뉴를 관제 / 분석 / 지식 / 설정 4개 그룹으로 재편한다.
+// - 관제: 실시간 모니터링·수집 현황·킬체인 관제·요약 리포트
+// - 분석: 심층 조사(XAI·로그 흐름·위협 모델링)
+// - 지식: ATT&CK 히트맵·지식 DB·온톨로지(카탈로그 탐색)
+// - 설정: 엔진/연동/RBAC 등 관리 설정·로그 수집 파이프라인 설정
 const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
-    title: '핵심 관제',
+    title: '관제',
     items: [
       { id: 'dashboard', label: '통합 대시보드', sub: 'Risk Score · 경로 · 상위 IP', icon: LayoutDashboard },
       { id: 'ingestion', label: '수집 현황', sub: 'HTTP/SMTP/WAF/FW · EPS', icon: UploadCloud },
-      { id: 'analysis', label: '위협 상세 분석', sub: '유형별 탐지 · XAI 근거', icon: ScanSearch },
-      { id: 'xai', label: 'XAI 상세 분석', sub: '기여점수 목록 · 근거 드로어', icon: BrainCircuit },
+      { id: 'detection', label: '킬체인 탐지 관제', sub: 'Sigma · LLM · 오탐억제', icon: Activity },
       { id: 'reports', label: '리포트', sub: '일/주간 요약 · CSV · PDF', icon: FileText },
-      { id: 'settings', label: '설정 및 관리', sub: '엔진 · 연동 · RBAC · 감사', icon: Settings },
     ],
   },
   {
-    title: '확장 분석 매핑',
+    title: '분석',
+    items: [
+      { id: 'analysis', label: '위협 상세 분석', sub: '유형별 탐지 · XAI 근거', icon: ScanSearch },
+      { id: 'xai', label: 'XAI 상세 분석', sub: '기여점수 목록 · 근거 드로어', icon: BrainCircuit },
+      { id: 'log-analysis', label: '로그 분석 & 공격 흐름', sub: '시계열 · 포트 · 킬체인', icon: Activity },
+      { id: 'threat-model', label: '위협 모델링', sub: 'DevSecOps 게이트', icon: Shield },
+    ],
+  },
+  {
+    title: '지식',
     items: [
       { id: 'navigator', label: 'ATT&CK 히트맵', sub: 'Navigator 매트릭스', icon: Grid },
-      { id: 'log-collection', label: '로그 수집 설정', sub: '포맷 · 업로드 · 파이프라인', icon: Database },
-      { id: 'log-analysis', label: '로그 분석 & 공격 흐름', sub: '시계열 · 포트 · 킬체인', icon: Activity },
       { id: 'data-labeling', label: '데이터 라벨링 & 지식 DB', sub: 'Gold · RAG · Sigma/STIX', icon: ShieldAlert },
-      { id: 'detection', label: '킬체인 탐지 관제', sub: 'Sigma · LLM · 오탐억제', icon: Activity },
-      { id: 'threat-model', label: '위협 모델링', sub: 'DevSecOps 게이트', icon: Shield },
       { id: 'ontology', label: '온톨로지 & STIX', sub: 'CAPEC · CWE · CVE', icon: GitBranch },
+    ],
+  },
+  {
+    title: '설정',
+    items: [
+      { id: 'settings', label: '설정 및 관리', sub: '엔진 · 연동 · RBAC · 감사', icon: Settings },
+      { id: 'log-collection', label: '로그 수집 설정', sub: '포맷 · 업로드 · 파이프라인', icon: Database },
     ],
   },
 ];
@@ -299,6 +318,8 @@ export default function App() {
   const [isAnalyzingLogs, setIsAnalyzingLogs] = useState(false);
   const [isContactOpen, setIsContactOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+  // [F11] 모바일 햄버거 메뉴(서랍) 열림 상태 — lg 미만 화면에서만 사용한다.
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   // [F07] 인증 상태 — 세션은 서버 HttpOnly 쿠키로만 관리되고, 프론트는 표시용
   // 사용자 정보(이메일/역할/테넌트)만 보관한다. DEMO_MODE에서는 게이트를 건너뛴다.
@@ -436,6 +457,23 @@ export default function App() {
     }
   }, [isDark]);
 
+  // [F11] 모바일 서랍 메뉴가 열려 있을 때:
+  //  - Escape 키로 닫기 (키보드 접근성)
+  //  - 배경 스크롤 잠금 (서랍이/modal 동작을 하므로)
+  useEffect(() => {
+    if (!isMobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isMobileNavOpen]);
+
   // [F06] 킬체인은 (테넌트+공격자 IP+대상 자산) 키와 설정 가능한 시간 창으로
   // 결정론적으로 묶인다. 창 값은 설정 탭(기본 30분)에서 조정 가능하다.
   const killChains = useMemo(
@@ -495,6 +533,9 @@ export default function App() {
       killChainCount: killChains.length,
       maxChainScore,
       mappingCoveragePct,
+      // [F10] 커버리지 분자/분모 — 백분율 외에 "몇 기법 중 몇 기법"을 함께 표시한다.
+      mappedCount,
+      totalTechniques: techniques.length,
       officialCount,
       llmCount,
       monitoredAssetsCount: visibleAssets.length,
@@ -829,7 +870,7 @@ export default function App() {
         <nav className="flex-1 overflow-y-auto p-3 space-y-4">
           {NAV_GROUPS.map((group) => (
             <div key={group.title} className="space-y-1">
-              <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                 {group.title}
               </div>
               {group.items.map((item) => {
@@ -849,7 +890,7 @@ export default function App() {
                     <Icon className="w-4 h-4 mt-0.5 shrink-0" />
                     <div className="min-w-0">
                       <div className="text-xs font-semibold whitespace-nowrap">{item.label}</div>
-                      <div className="text-[11px] opacity-80 truncate">{item.sub}</div>
+                      <div className="text-xs opacity-80 truncate">{item.sub}</div>
                     </div>
                   </button>
                 );
@@ -860,12 +901,12 @@ export default function App() {
 
         {/* Analyzed Assets Summary */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
             <span>관제 자산 중요도 가중치</span>
             <span className="font-mono tabular-nums">{visibleAssets.length}</span>
           </div>
           {isAnalyzingLogs && (
-            <div className="flex items-center gap-1.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400">
               <Loader2 className="h-3 w-3 animate-spin" />
               로그 분석 중...
             </div>
@@ -875,7 +916,7 @@ export default function App() {
               {visibleAssets.map((asset) => (
                 <div
                   key={asset.assetId}
-                  className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300"
+                  className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300"
                 >
                   <span className="truncate font-mono">{asset.name}</span>
                   <span className="shrink-0 font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -886,7 +927,7 @@ export default function App() {
             </div>
           ) : (
             !isAnalyzingLogs && (
-              <div className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+              <div className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 로그 파일을 업로드하면 분석에 사용된 자산이 표시됩니다.
               </div>
             )
@@ -899,6 +940,17 @@ export default function App() {
         {/* Top Bar Contract */}
         <header className="h-14 sticky top-0 z-20 px-4 lg:px-6 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm">
           <div className="flex items-center gap-3 min-w-0">
+            {/* [F11] 모바일 햄버거 메뉴 버튼 — lg 미만 화면에서만 노출, 서랍 드로어를 연다 */}
+            <button
+              type="button"
+              onClick={() => setIsMobileNavOpen(true)}
+              className="lg:hidden p-2 -ml-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label="메뉴 열기"
+              aria-expanded={isMobileNavOpen}
+              aria-controls="mobile-nav-drawer"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
             <span className="lg:hidden font-semibold text-sm whitespace-nowrap">
               ThreatGraph SecOps
             </span>
@@ -908,14 +960,15 @@ export default function App() {
             </span>
             <span className="text-xs text-slate-400 hidden sm:inline">·</span>
             <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline truncate">
-              ATT&amp;CK v16 × CAPEC v3.9 × STIX 2.1
+              {/* [F10] 버전 표기는 변환 산출물 메타데이터에서 파생 — 데이터 버전과 항상 일치 */}
+              {`ATT&CK v${ATTACK_CATALOG_META.catalogVersion} × CAPEC v3.9 × STIX ${ATTACK_CATALOG_META.specVersion}`}
             </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {DEMO_MODE && (
               <span
-                className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                 title="로컬 개발용 시드 데이터가 표시됩니다. 프로덕션 빌드에서는 표시되지 않습니다."
               >
                 DEMO DATA
@@ -960,7 +1013,7 @@ export default function App() {
             {!DEMO_MODE && session && (
               <div className="flex items-center gap-1.5">
                 <span
-                  className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 max-w-[180px]"
+                  className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 max-w-[180px]"
                   title={`${session.user.email} (테넌트: ${session.user.tenantId ?? 'default'})`}
                 >
                   <UserRound className="h-3.5 w-3.5 shrink-0" />
@@ -969,7 +1022,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleSignOut()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   aria-label="로그아웃"
                 >
                   <LogOut className="h-3.5 w-3.5" />
@@ -980,23 +1033,81 @@ export default function App() {
           </div>
         </header>
 
-        {/* Mobile Navigation Strip */}
-        <div className="lg:hidden px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-1 overflow-x-auto">
-          {NAV_ITEMS.map((item) => (
+        {/* [F11] 모바일 햄버거 서랍 드로어 — 관제/분석/지식/설정 4개 그룹 메뉴.
+            기존 가로 스크롤 스트립(overflow-x-auto)을 대체해 390px 화면에서
+            페이지 가로 스크롤 발생 원인을 제거한다. 배경 클릭·Escape·닫기 버튼으로 종료. */}
+        {isMobileNavOpen && (
+          <div
+            className="lg:hidden fixed inset-0 z-50"
+            role="dialog"
+            aria-modal="true"
+            aria-label="주요 메뉴"
+          >
+            {/* 배경(Backdrop) — 클릭 시 서랍 닫기 */}
             <button
-              key={item.id}
               type="button"
-              onClick={() => navigateTo(item.id, item.id === 'analysis' ? analysisType : undefined)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
-                activeSection === item.id
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800'
-              }`}
+              aria-label="메뉴 닫기"
+              className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm"
+              onClick={() => setIsMobileNavOpen(false)}
+            />
+            {/* 우측 슬라이드 패널 */}
+            <div
+              id="mobile-nav-drawer"
+              className="absolute inset-y-0 right-0 flex w-[300px] max-w-[85vw] flex-col bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl"
             >
-              {item.label}
-            </button>
-          ))}
-        </div>
+              <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <span className="flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  <ShieldAlert className="w-4 h-4 text-blue-600 shrink-0" />
+                  ThreatGraph SecOps
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileNavOpen(false)}
+                  className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  aria-label="메뉴 닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <nav className="flex-1 overflow-y-auto p-3 space-y-4" aria-label="그룹별 메뉴">
+                {NAV_GROUPS.map((group) => (
+                  <div key={group.title} className="space-y-1">
+                    <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      {group.title}
+                    </div>
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeSection === item.id && !detailId;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            navigateTo(item.id, item.id === 'analysis' ? analysisType : undefined);
+                            setIsMobileNavOpen(false);
+                          }}
+                          aria-current={isActive ? 'page' : undefined}
+                          className={`w-full text-left px-3 py-2.5 rounded-lg flex items-start gap-3 transition-colors ${
+                            isActive
+                              ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 mt-0.5 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold whitespace-nowrap">{item.label}</div>
+                            <div className="text-xs opacity-80 truncate">{item.sub}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </nav>
+            </div>
+          </div>
+        )}
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto space-y-5">
@@ -1077,7 +1188,7 @@ export default function App() {
                   / 억제 노이즈 {metrics.suppressedCount}건
                 </span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
                 단일 이벤트 억제 · 연쇄 체인만 경보
               </div>
             </div>
@@ -1090,7 +1201,7 @@ export default function App() {
                 </span>
                 <span className="text-xs font-mono text-slate-500 dark:text-slate-400">/ 100</span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
                 탐지 빈도 × 자산 중요도 가중치 반영
               </div>
             </div>
@@ -1101,12 +1212,15 @@ export default function App() {
                 <span className="text-2xl font-semibold font-mono tabular-nums text-blue-700 dark:text-blue-400">
                   {metrics.mappingCoveragePct}%
                 </span>
+                {/* [F10] 분자/분모 표시 — "29기법 중 27기법 매핑" 형태 */}
                 <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  공식 {metrics.officialCount} · AI보완 {metrics.llmCount}
+                  {metrics.mappedCount}/{metrics.totalTechniques} 기법 매핑
                 </span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                매핑 공백 구간 CAPEC 유사도 추론 보완
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {/* [F10] 공식 카탈로그 버전(데이터 버전)을 함께 표기 — 화면/데이터 일치 보장 */}
+                공식 {metrics.officialCount} · AI보완 {metrics.llmCount} · 공식 카탈로그 v
+                {ATTACK_CATALOG_META.catalogVersion}
               </div>
             </div>
 
@@ -1120,7 +1234,7 @@ export default function App() {
                   {threatModel ? `위험도 ${threatModel.overallRiskScore}점` : `자산 ${metrics.monitoredAssetsCount}개 관제`}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
                 설계 단계 CWE 차단 및 CI/CD 게이트 연계
               </div>
             </div>
@@ -1309,7 +1423,7 @@ export default function App() {
         </main>
 
         <footer className="border-t border-slate-200 px-4 py-4 dark:border-slate-800 lg:px-6">
-          <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <div className="space-y-0.5">
               <div className="font-medium text-slate-600 dark:text-slate-300">
                 ThreatGraph SecOps — 공격자의 목표(ATT&amp;CK)와 약점(CAPEC·CWE)을 하나의 그래프로 연결합니다.
@@ -1320,19 +1434,20 @@ export default function App() {
               <button
                 type="button"
                 onClick={openGuideModal}
-                className="text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
               >
                 사용법
               </button>
               <button
                 type="button"
                 onClick={openContactModal}
-                className="text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
               >
                 문의하기
               </button>
-              <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                ATT&amp;CK v16 · CAPEC v3.9 · CWE · STIX 2.1
+              <span className="font-mono text-xs text-slate-400 dark:text-slate-500">
+                {/* [F10] 버전 표기는 데이터 메타데이터에서 파생 — 화면 버전과 데이터 버전 일치 */}
+                {`ATT&CK v${ATTACK_CATALOG_META.catalogVersion} · CAPEC v3.9 · CWE · STIX ${ATTACK_CATALOG_META.specVersion}`}
               </span>
             </div>
           </div>

@@ -20,7 +20,7 @@ import {
   type RiskLevel,
 } from '../lib/riskScore';
 import { buildRiskExplanation } from '../lib/riskExplainer';
-import { computeKillChains } from '../data/knowledgeBase';
+import { computeKillChains, SIGMA_RULES } from '../data/knowledgeBase';
 import { formatTimestamp } from '../lib/eventEnrichment';
 
 const REPORT_WINDOW_HOURS = 168; // 최근 7일
@@ -72,6 +72,15 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
   onClose,
   engine,
 }) => {
+  // [F10] 리포트 기간에 실제 매칭된 Sigma 규칙 목록 — 규칙 출처(저작자·라이선스·
+  // 원본 저장소)를 보고서에 표시하기 위해 이벤트의 sigmaRuleId로 역조회한다.
+  const usedSigmaRules = useMemo(() => {
+    const usedIds = new Set(
+      rawEvents.map((event) => event.sigmaRuleId).filter((id): id is string => Boolean(id))
+    );
+    return SIGMA_RULES.filter((rule) => usedIds.has(rule.id));
+  }, [rawEvents]);
+
   const report = useMemo(() => {
     if (!open) return null;
     const now = new Date();
@@ -211,7 +220,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
                 ThreatGraph SecOps · Risk Score Engine (심각도 × AI 신뢰도 × 시간 감쇠 × 공격 집중도)
               </p>
             </div>
-            <div className="shrink-0 text-right text-[11px] leading-relaxed text-slate-600">
+            <div className="shrink-0 text-right text-xs leading-relaxed text-slate-600">
               <div> generated: {generatedLabel}</div>
               <div>분석 기간: 최근 7일 (반감기 6h 감쇠 적용)</div>
               <div className="font-semibold text-slate-800">대분류: 사내 기밀</div>
@@ -227,11 +236,11 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
               <div className={`font-mono text-5xl font-bold tabular-nums ${printStyle.text}`}>
                 {risk.score.toFixed(1)}
               </div>
-              <div className="text-[11px] text-slate-500">/ 100</div>
+              <div className="text-xs text-slate-500">/ 100</div>
             </div>
             <div className="flex-1 space-y-1.5">
               <span
-                className={`inline-block rounded border px-2 py-0.5 text-[11px] font-bold ${printStyle.badge}`}
+                className={`inline-block rounded border px-2 py-0.5 text-xs font-bold ${printStyle.badge}`}
               >
                 {levelMeta.labelKo} · {risk.level}
               </span>
@@ -241,7 +250,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
                   style={{ width: `${Math.max(1, risk.score)}%` }}
                 />
               </div>
-              <p className="text-[11px] leading-relaxed text-slate-700">
+              <p className="text-xs leading-relaxed text-slate-700">
                 권장 대응: <span className="font-semibold">{levelMeta.actionKo}</span>
                 {risk.burstReasons.length > 0 && (
                   <> · 집중 공격 감지: {risk.burstReasons.join('; ')}</>
@@ -258,7 +267,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
             ].map((metric) => (
               <div key={metric.label} className="rounded border border-slate-300 p-2">
                 <div className="font-mono text-sm font-bold tabular-nums">{metric.value}</div>
-                <div className="text-[10px] text-slate-500">{metric.label}</div>
+                <div className="text-xs text-slate-500">{metric.label}</div>
               </div>
             ))}
           </div>
@@ -268,9 +277,9 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
         <section className="mb-6 break-inside-avoid">
           <h2 className="mb-2 text-sm font-bold">2. 공격 유형 분포 (기여도 기준 상위)</h2>
           {report.types.length === 0 ? (
-            <p className="text-[11px] text-slate-500">기간 내 탐지된 공격 유형이 없습니다.</p>
+            <p className="text-xs text-slate-500">기간 내 탐지된 공격 유형이 없습니다.</p>
           ) : (
-            <table className="w-full text-left text-[11px]">
+            <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-300 text-slate-500">
                   <th className="py-1 pr-2 font-semibold">공격 유형</th>
@@ -306,7 +315,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
         <section className="mb-6 grid grid-cols-2 gap-4 break-inside-avoid">
           <div>
             <h2 className="mb-2 text-sm font-bold">3. 주요 공격원 (Top 5)</h2>
-            <table className="w-full text-left text-[11px]">
+            <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-300 text-slate-500">
                   <th className="py-1 pr-2 font-semibold">출발지 IP</th>
@@ -336,7 +345,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
           </div>
           <div>
             <h2 className="mb-2 text-sm font-bold">4. 영향 자산 (Top 5)</h2>
-            <table className="w-full text-left text-[11px]">
+            <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-300 text-slate-500">
                   <th className="py-1 pr-2 font-semibold">자산</th>
@@ -373,13 +382,13 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
         <section className="mb-6 break-inside-avoid">
           <h2 className="mb-2 text-sm font-bold">5. 주요 이벤트 상세 (위험도 기여도 Top 5, XAI 요약)</h2>
           {report.topEvents.length === 0 ? (
-            <p className="text-[11px] text-slate-500">주요 이벤트가 없습니다.</p>
+            <p className="text-xs text-slate-500">주요 이벤트가 없습니다.</p>
           ) : (
             <ol className="space-y-2">
               {report.topEvents.map(({ event, score, explanation }, index) => (
                 <li key={event.id} className="rounded border border-slate-300 p-3">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[11px] font-bold">
+                    <span className="text-xs font-bold">
                       #{index + 1} {event.attackType}{' '}
                       <span className="font-mono font-normal text-slate-500">
                         ({event.attackId} · {event.capecId} · {event.cweId})
@@ -389,15 +398,15 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
                       {score.toFixed(1)}점
                     </span>
                   </div>
-                  <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                  <div className="mt-0.5 font-mono text-xs text-slate-500">
                     {event.id} · {event.srcIp} → {event.dstAsset.name}:{event.dstPort} ·{' '}
                     {formatTimestamp(event.timestamp)}
                   </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-700">
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
                     {explanation.summaryText}
                   </p>
                   {explanation.highlights.length > 0 && (
-                    <p className="mt-1 text-[10px] text-slate-500">
+                    <p className="mt-1 text-xs text-slate-500">
                       탐지 키워드:{' '}
                       {explanation.highlights
                         .slice(0, 5)
@@ -415,7 +424,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
         <section className="mb-6 break-inside-avoid">
           <h2 className="mb-2 text-sm font-bold">6. 킬체인 인시던트 요약 (Top 3)</h2>
           {report.killChains.length === 0 ? (
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-500">
               2개 이상 전술이 연쇄된 킬체인이 감지되지 않았습니다.
             </p>
           ) : (
@@ -423,16 +432,16 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
               {report.killChains.map((chain) => (
                 <li key={chain.id} className="rounded border border-slate-300 p-3">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[11px] font-bold">{chain.titleKo}</span>
+                    <span className="text-xs font-bold">{chain.titleKo}</span>
                     <span className="font-mono text-xs font-bold tabular-nums">
                       composite {chain.compositeScore} · {chain.severity.toUpperCase()}
                     </span>
                   </div>
-                  <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                  <div className="mt-0.5 font-mono text-xs text-slate-500">
                     {chain.sourceIp} → {chain.assetName ?? chain.assetId} ·{' '}
                     {chain.stages.map((stage) => stage.tacticNameKo).join(' → ')}
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-700">
+                  <p className="mt-1 text-xs leading-relaxed text-slate-700">
                     {chain.recommendedActionKo}
                   </p>
                 </li>
@@ -441,8 +450,41 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
           )}
         </section>
 
+        {/* [F10] 탐지 규칙 출처 — Sigma 규칙의 저작자·라이선스·원본 저장소를 보고서에 표시 */}
+        <section className="mb-6 break-inside-avoid">
+          <h2 className="mb-2 text-sm font-bold">7. 탐지 규칙 출처 (Sigma)</h2>
+          {usedSigmaRules.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              리포트 기간 내 Sigma 규칙 매칭 이벤트가 없습니다.
+            </p>
+          ) : (
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="border-b-2 border-slate-900 text-left">
+                  <th className="py-1 pr-2 font-bold">규칙</th>
+                  <th className="py-1 pr-2 font-bold">제목</th>
+                  <th className="py-1 pr-2 font-bold">저작자</th>
+                  <th className="py-1 pr-2 font-bold">라이선스</th>
+                  <th className="py-1 font-bold">출처</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usedSigmaRules.map((rule) => (
+                  <tr key={rule.id} className="border-b border-slate-300 align-top">
+                    <td className="py-1 pr-2 font-mono">{rule.id}</td>
+                    <td className="py-1 pr-2">{rule.title}</td>
+                    <td className="py-1 pr-2">{rule.author}</td>
+                    <td className="py-1 pr-2">{rule.license}</td>
+                    <td className="py-1 break-all">{rule.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
         {/* 푸터 */}
-        <footer className="border-t border-slate-300 pt-3 text-[10px] leading-relaxed text-slate-500">
+        <footer className="border-t border-slate-300 pt-3 text-xs leading-relaxed text-slate-500">
           <p>
             본 리포트는 클라이언트 사이드 Risk Score 엔진(TS 포트)과 휴리스틱 서명 기반 XAI 설명으로
             산출되었습니다. 공식 평가(침투 테스트 · 포렌식) 결과를 대체하지 않으며, 오탐 가능성은

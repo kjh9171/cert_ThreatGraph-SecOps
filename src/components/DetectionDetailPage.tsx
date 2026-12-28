@@ -193,13 +193,13 @@ export const DetectionDetailPage: React.FC<Props> = ({ event, override, riskCtx,
               ['CVE', '연계 조회: 온톨로지 & STIX 메뉴'],
             ].map(([k, v]) => (
               <div key={k} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-                <div className="text-[11px] font-semibold text-slate-400">{k}</div>
+                <div className="text-xs font-semibold text-slate-400">{k}</div>
                 <div className="mt-1 font-mono text-sm font-semibold">{v}</div>
               </div>
             ))}
           </div>
         ) : (
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 font-mono text-[11px] text-slate-700 dark:bg-slate-950 dark:text-slate-300">{stixJson}</pre>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 font-mono text-xs text-slate-700 dark:bg-slate-950 dark:text-slate-300">{stixJson}</pre>
         )}
       </Card>
 

@@ -132,15 +132,33 @@ export const SankeyFlowDiagram: React.FC<Props> = ({ flows, onOpenDetection }) =
             d={c.d}
             fill={c.color}
             fillOpacity={0.34}
-            className={onOpenDetection ? 'cursor-pointer hover:fill-opacity-55' : undefined}
+            className={
+              onOpenDetection
+                ? 'cursor-pointer hover:fill-opacity-55 focus:outline-none focus-visible:stroke-2 focus-visible:stroke-blue-600'
+                : undefined
+            }
             onClick={onOpenDetection ? () => onOpenDetection(c.repId) : undefined}
+            // [F11] 차트 키보드 조작 — 인터랙티브 링크는 Tab 포커스 + Enter/Space로 활성화
+            tabIndex={onOpenDetection ? 0 : undefined}
+            role={onOpenDetection ? 'button' : undefined}
+            aria-label={c.label}
+            onKeyDown={
+              onOpenDetection
+                ? (event: React.KeyboardEvent<SVGPathElement>) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onOpenDetection(c.repId);
+                    }
+                  }
+                : undefined
+            }
           >
             <title>{c.label} — 클릭 시 상세</title>
           </path>
         ))}
         {model.cols.map((col, ci) => (
           <g key={ci}>
-            <text x={COL_X[ci]} y={12} className="fill-slate-500 dark:fill-slate-400" fontSize={11} fontWeight={600}>
+            <text x={COL_X[ci]} y={12} className="fill-slate-500 dark:fill-slate-400" fontSize={12} fontWeight={600}>
               {colTitles[ci]}
             </text>
             {col.map((node) => {
@@ -149,7 +167,7 @@ export const SankeyFlowDiagram: React.FC<Props> = ({ flows, onOpenDetection }) =
               return (
                 <g key={node.key}>
                   <rect x={COL_X[ci]} y={node.y + 16} width={NODE_W} height={node.h} rx={3} fill={colFills[ci]} fillOpacity={0.88} />
-                  <text x={COL_X[ci] + 8} y={node.y + 16 + node.h / 2 + 4} fontSize={11} fill="#f8fafc">
+                  <text x={COL_X[ci] + 8} y={node.y + 16 + node.h / 2 + 4} fontSize={12} fill="#f8fafc">
                     {shown}
                   </text>
                 </g>
@@ -158,7 +176,7 @@ export const SankeyFlowDiagram: React.FC<Props> = ({ flows, onOpenDetection }) =
           </g>
         ))}
       </svg>
-      <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">링크 두께 = 이벤트 건수 · 링크 클릭 시 대표 이벤트 상세로 이동</p>
+      <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">링크 두께 = 이벤트 건수 · 링크 클릭 시 대표 이벤트 상세로 이동</p>
     </div>
   );
 };

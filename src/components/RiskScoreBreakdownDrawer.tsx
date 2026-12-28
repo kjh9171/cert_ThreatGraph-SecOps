@@ -84,12 +84,12 @@ export const RiskScoreBreakdownDrawer: React.FC<Props> = ({ open, events, riskCt
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-base font-semibold tabular-nums">{breakdown.eventScore.toFixed(1)}</span>
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{event.attackType}</span>
-                  <span className="font-mono text-[11px] text-slate-400">{event.id}</span>
+                  <span className="font-mono text-xs text-slate-400">{event.id}</span>
                 </div>
-                <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="mt-1 font-mono text-xs text-slate-500 dark:text-slate-400">
                   {breakdown.baseScore.toFixed(1)} ×{breakdown.confidence.toFixed(2)} ×{breakdown.statusMultiplier.toFixed(1)} ×{breakdown.assetMultiplier.toFixed(2)} ×{breakdown.timeDecay.toFixed(3)}
                 </p>
-                <p className="mt-0.5 font-mono text-[11px] text-slate-400">
+                <p className="mt-0.5 font-mono text-xs text-slate-400">
                   {event.srcIp} → {event.dstAsset.name}:{event.dstPort} · {formatTimestamp(event.timestamp)}
                 </p>
                 <div className="mt-2 flex gap-2">

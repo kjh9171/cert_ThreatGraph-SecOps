@@ -1,4 +1,6 @@
 import React, { useEffect } from 'react';
+// [F10] 버전 핀이 걸린 공식 카탈로그 메타데이터 — 화면 버전 표기와 데이터 버전 일치.
+import { ATTACK_CATALOG_META } from '../data/generated/attackCatalogMeta';
 import {
   Activity,
   ArrowRight,
@@ -159,7 +161,8 @@ export const ServiceGuideModal: React.FC<ServiceGuideModalProps> = ({
               {[
                 {
                   title: 'L1 공개 온톨로지',
-                  description: 'ATT&CK v16 · CAPEC v3.9 · CWE · CVE · STIX 2.1',
+                  // [F10] 버전은 데이터 메타데이터에서 파생 — 화면/데이터 버전 일치 보장
+                  description: `ATT&CK v${ATTACK_CATALOG_META.catalogVersion} · CAPEC v3.9 · CWE · CVE · STIX ${ATTACK_CATALOG_META.specVersion}`,
                   icon: Database,
                 },
                 {
@@ -179,11 +182,11 @@ export const ServiceGuideModal: React.FC<ServiceGuideModalProps> = ({
                     key={card.title}
                     className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40"
                   >
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                       <Icon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
                       {card.title}
                     </div>
-                    <p className="mt-1 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                       {card.description}
                     </p>
                   </div>
@@ -204,13 +207,13 @@ export const ServiceGuideModal: React.FC<ServiceGuideModalProps> = ({
                   key={screen.title}
                   className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"
                 >
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
-                    <span className="flex h-4 w-4 items-center justify-center rounded bg-blue-100 font-mono text-[9px] text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <span className="flex h-4 w-4 items-center justify-center rounded bg-blue-100 font-mono text-xs text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                       {index + 1}
                     </span>
                     {screen.title}
                   </div>
-                  <p className="mt-1 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                     {screen.description}
                   </p>
                 </div>
@@ -236,11 +239,11 @@ export const ServiceGuideModal: React.FC<ServiceGuideModalProps> = ({
                       <Icon className="h-3.5 w-3.5" />
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
-                        <span className="font-mono text-[9px] text-slate-400">{index + 1}.</span>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        <span className="font-mono text-xs text-slate-400">{index + 1}.</span>
                         {step.title}
                       </div>
-                      <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                         {step.description}
                       </p>
                     </div>
@@ -267,7 +270,7 @@ export const ServiceGuideModal: React.FC<ServiceGuideModalProps> = ({
               ].map((item) => (
                 <div
                   key={item}
-                  className="flex items-start gap-1.5 rounded-lg bg-slate-50 px-2.5 py-2 text-[10px] leading-relaxed text-slate-600 dark:bg-slate-800/40 dark:text-slate-400"
+                  className="flex items-start gap-1.5 rounded-lg bg-slate-50 px-2.5 py-2 text-xs leading-relaxed text-slate-600 dark:bg-slate-800/40 dark:text-slate-400"
                 >
                   <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>{item}</span>
@@ -278,8 +281,9 @@ export const ServiceGuideModal: React.FC<ServiceGuideModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-4 dark:border-slate-800">
-          <div className="text-[10px] text-slate-400 dark:text-slate-500">
-            ATT&amp;CK v16 · CAPEC v3.9 · STIX 2.1
+          <div className="text-xs text-slate-400 dark:text-slate-500">
+            {/* [F10] 버전 표기는 데이터 메타데이터에서 파생 — 화면 버전과 데이터 버전 일치 */}
+            {`ATT&CK v${ATTACK_CATALOG_META.catalogVersion} · CAPEC v3.9 · STIX ${ATTACK_CATALOG_META.specVersion}`}
           </div>
           <div className="flex items-center gap-2">
             {onOpenContact && (

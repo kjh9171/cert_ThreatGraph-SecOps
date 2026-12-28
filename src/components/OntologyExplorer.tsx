@@ -143,7 +143,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                       </span>
                       <span className="text-slate-400">·</span>
                       <span
-                        className={`text-[11px] font-medium ${
+                        className={`text-xs font-medium ${
                           tech.mappingStatus === 'official'
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : tech.mappingStatus === 'llm-inferred'
@@ -162,7 +162,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                       {tech.nameKo}
                     </div>
                   </div>
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                  <span className="font-mono text-xs text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
                     {tech.capecIds.length} CAPEC
                   </span>
                 </button>
@@ -175,7 +175,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               {/* Node 1: ATT&CK Tactic + Technique */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2">
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   1. 공격 목표 (ATT&amp;CK)
                 </div>
                 <div className="font-mono text-xs text-blue-700 dark:text-blue-400 font-semibold">
@@ -188,7 +188,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                   <div className="text-xs font-medium text-slate-800 dark:text-slate-200 mt-0.5">
                     {selectedTech?.nameKo}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     {selectedTech?.platforms.join(' / ')}
                   </div>
                 </div>
@@ -196,7 +196,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
 
               {/* Node 2: CAPEC Patterns */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2">
-                <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
                   <span>2. 공격 패턴 (CAPEC)</span>
                   <ArrowRight className="w-3 h-3" />
                 </div>
@@ -205,7 +205,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                     <div className="text-xs text-amber-700 dark:text-amber-400 font-medium">
                       공식 1:1 매핑 없음
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       사회공학/클라우드 IAM 기법 등 공식 매핑 공백입니다.
                     </p>
                     <button
@@ -235,7 +235,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenDetectionFilter({ capecId: capec.id })}
-                            className="mt-1 text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                            className="mt-1 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
                           >
                             연관 탐지 보기 →
                           </button>
@@ -248,7 +248,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
 
               {/* Node 3: CWE Weaknesses */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2">
-                <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
                   <span>3. 코드 약점 (CWE)</span>
                   <ArrowRight className="w-3 h-3" />
                 </div>
@@ -267,14 +267,14 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                         <div className="text-xs text-slate-700 dark:text-slate-300">
                           {cwe.nameKo}
                         </div>
-                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">
+                        <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
                           {cwe.devsecopsGate}
                         </div>
                         {onOpenDetectionFilter && (
                           <button
                             type="button"
                             onClick={() => onOpenDetectionFilter({ cweId: cwe.id })}
-                            className="mt-1 text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                            className="mt-1 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
                           >
                             연관 탐지 보기 →
                           </button>
@@ -287,7 +287,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
 
               {/* Node 4: Real-world CVE & Fix */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2">
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   4. 실전 CVE &amp; 시큐어 코드
                 </div>
                 {linkedCves.length > 0 ? (
@@ -303,7 +303,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                             CVSS {cve.cvss}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                        <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                           {cve.title}
                         </div>
                       </div>
@@ -316,10 +316,10 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                 )}
                 {linkedCwes[0] && (
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                       권장 보안 구현 예시
                     </div>
-                    <pre className="text-[10px] font-mono bg-slate-900 text-slate-100 p-2 rounded overflow-x-auto">
+                    <pre className="text-xs font-mono bg-slate-900 text-slate-100 p-2 rounded overflow-x-auto">
                       {linkedCwes[0].codeExampleFix}
                     </pre>
                   </div>
@@ -337,7 +337,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                 </span>
               </div>
               {selectedTech?.mappingNoteKo && (
-                <span className="text-[11px] text-blue-700 dark:text-blue-400">
+                <span className="text-xs text-blue-700 dark:text-blue-400">
                   {selectedTech.mappingNoteKo}
                 </span>
               )}
@@ -390,7 +390,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
               onChange={(e) => setStixInput(e.target.value)}
               rows={12}
               spellCheck={false}
-              className="w-full font-mono text-[11px] leading-relaxed p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full font-mono text-xs leading-relaxed p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
@@ -412,19 +412,19 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
 
             <div className="grid grid-cols-3 gap-2">
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">전체 STIX 객체</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">전체 STIX 객체</div>
                 <div className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                   {parsedStix.totalObjects}
                 </div>
               </div>
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">정규화 노드</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">정규화 노드</div>
                 <div className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                   {parsedStix.nodes.length}
                 </div>
               </div>
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">온톨로지 엣지</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">온톨로지 엣지</div>
                 <div className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                   {parsedStix.edges.length}
                 </div>
@@ -432,17 +432,17 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
             </div>
 
             <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-              <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300">
                 추출된 Neo4j 그래프 관계 샘플 (Cypher 적재 대상)
               </div>
               <div className="max-h-[195px] overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 text-xs">
                 {parsedStix.edges.slice(0, 12).map((edge) => (
-                  <div key={edge.id} className="px-3 py-2 flex items-center justify-between gap-2 font-mono text-[11px]">
+                  <div key={edge.id} className="px-3 py-2 flex items-center justify-between gap-2 font-mono text-xs">
                     <span className="truncate text-slate-700 dark:text-slate-300">
                       {edge.source.replace('attack-pattern--', '').replace('vulnerability--', '')}
                     </span>
                     <span
-                      className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] ${
+                      className={`shrink-0 px-1.5 py-0.5 rounded text-xs ${
                         edge.isLlmInferred
                           ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'

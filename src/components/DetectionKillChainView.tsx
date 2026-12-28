@@ -341,7 +341,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                     : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{cat}</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{cat}</div>
                 <div className="text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                   {count}건
                 </div>
@@ -372,7 +372,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
               {/* Period & Format Controls */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  <label className="flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-400">
                     <Calendar className="w-3 h-3" />
                     <span>수집 조회 시작 일시</span>
                   </label>
@@ -384,7 +384,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  <label className="flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-400">
                     <Calendar className="w-3 h-3" />
                     <span>수집 조회 종료 일시</span>
                   </label>
@@ -399,7 +399,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                     장비 / 로그 소스
                   </label>
                   <select
@@ -421,7 +421,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                     파일 포맷
                   </label>
                   <select
@@ -476,7 +476,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 rows={6}
                 spellCheck={false}
                 placeholder="여기에 Syslog, CEF, JSON, CSV 형식의 이기종 로그를 붙여넣거나 파일을 업로드하세요."
-                className="w-full p-3 font-mono text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full p-3 font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
 
               {error && (
@@ -512,7 +512,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                   <Database className="w-3.5 h-3.5 text-blue-600" />
                   <span>수집 배치 이력 ({batches.length})</span>
                 </div>
-                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
                   최대 25라인/배치 정규화
                 </span>
               </div>
@@ -523,17 +523,17 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                       <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {b.name}
                       </span>
-                      <span className="font-mono text-[11px] text-blue-700 dark:text-blue-400 shrink-0">
+                      <span className="font-mono text-xs text-blue-700 dark:text-blue-400 shrink-0">
                         {b.collectionMode === 'realtime' ? '실시간' : '배치/기간'}
                       </span>
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <div className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                       기간: {b.periodStart.slice(0, 16).replace('T', ' ')} ~ {b.periodEnd.slice(0, 16).replace('T', ' ')}
                     </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
                       대상 장비: {b.deviceCategories.join(' · ')}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <div className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                       수집 {b.totalLines}건 · 활성 경보 {b.activeCount}건 · 억제 {b.suppressedCount}건
                     </div>
                   </div>
@@ -579,19 +579,19 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
 
               <div className="grid grid-cols-3 gap-3 text-xs">
                 <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">수집 상태</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">수집 상태</div>
                   <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                     {isStreaming ? '수신 중 (6.5초 주기)' : '대기 중'}
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">수신 사이클</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">수신 사이클</div>
                   <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                     {streamTickCount}회
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">연동 프로토콜</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">연동 프로토콜</div>
                   <div className="font-mono text-slate-700 dark:text-slate-300 mt-0.5">
                     Syslog · CEF · NetFlow
                   </div>
@@ -614,7 +614,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 {REALTIME_STREAM_SAMPLES.map((s, i) => (
                   <div
                     key={i}
-                    className="p-2 rounded bg-slate-950 text-slate-200 font-mono text-[10px] truncate"
+                    className="p-2 rounded bg-slate-950 text-slate-200 font-mono text-xs truncate"
                     title={s.rawLog}
                   >
                     {s.rawLog}
@@ -686,14 +686,14 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                       key={`${st.eventId}-${idx}`}
                       className="p-2.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-0.5"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      <div className="flex items-center justify-between text-xs font-mono text-slate-500 dark:text-slate-400">
                         <span>Stage {idx + 1}</span>
                         <span>{st.tacticId}</span>
                       </div>
                       <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {st.tacticNameKo}
                       </div>
-                      <div className="font-mono text-[11px] text-blue-700 dark:text-blue-400">
+                      <div className="font-mono text-xs text-blue-700 dark:text-blue-400">
                         {st.attackId} · {st.capecId}
                       </div>
                     </div>
@@ -766,7 +766,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
                   <th className="py-2.5 px-3 whitespace-nowrap">장비군 · 시각</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">자산 · IP</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">ATT&amp;CK · CAPEC</th>
@@ -786,7 +786,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
                       }`}
                     >
-                      <td className="py-3 px-3 whitespace-nowrap text-[11px] max-w-[220px]">
+                      <td className="py-3 px-3 whitespace-nowrap text-xs max-w-[220px]">
                         <div className="font-semibold text-slate-900 dark:text-slate-100">
                           {evt.deviceCategory}
                         </div>
@@ -794,7 +794,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                           {evt.sourceType} · {evt.timestamp.slice(5, 19).replace('T', ' ')}
                         </div>
                         {evt.deviceVendor && (
-                          <div className="font-mono text-[10px] text-blue-700 dark:text-blue-400 truncate">
+                          <div className="font-mono text-xs text-blue-700 dark:text-blue-400 truncate">
                             {evt.deviceVendor}
                           </div>
                         )}
@@ -803,7 +803,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                         <div className="font-medium text-slate-900 dark:text-slate-100">
                           {evt.targetAssetName ?? evt.assetId}
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
                           {evt.sourceIp}
                         </div>
                       </td>
@@ -811,19 +811,19 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                         <div className="font-mono font-semibold text-blue-700 dark:text-blue-400">
                           {evt.attackId || 'BENIGN'} · {evt.capecId || '-'}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           {tactic?.nameKo ?? (evt.tacticId || '정상')} · {evt.cweId || '-'}
                         </div>
                       </td>
                       <td className="py-3 px-3 space-y-1">
-                        <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300 break-all bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded">
+                        <div className="font-mono text-xs text-slate-700 dark:text-slate-300 break-all bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded">
                           {evt.rawLog}
                         </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                        <div className="text-xs text-slate-600 dark:text-slate-400">
                           {evt.reasoningKo} ({evt.matchedBy} · {evt.confidence}%)
                         </div>
                         {evt.suppressedAsNoise && (
-                          <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                          <div className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             <span>오탐 억제: {evt.suppressionReason}</span>
                           </div>
@@ -841,14 +841,14 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                         >
                           {evt.assetRiskScore.toFixed(1)}
                         </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           {evt.suppressedAsNoise ? '억제됨' : `${evt.confidence}% 신뢰`}
                         </div>
                         {onToggleSuppress && (
                           <button
                             type="button"
                             onClick={() => onToggleSuppress(evt.id)}
-                            className={`mt-1.5 rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                            className={`mt-1.5 rounded border px-2 py-1 text-xs font-semibold transition-colors ${
                               evt.suppressedAsNoise
                                 ? 'border-slate-300 text-slate-500 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800'
                                 : 'border-red-200 text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-950/30'
@@ -875,7 +875,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 이기종 Sigma 룰 카탈로그
               </h3>
             </div>
-            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
               {SIGMA_RULES.length}개 활성
             </span>
           </div>
@@ -886,7 +886,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                 key={rule.id}
                 type="button"
                 onClick={() => setSelectedSigmaId(rule.id)}
-                className={`px-2 py-1 font-mono text-[11px] rounded border transition-colors ${
+                className={`px-2 py-1 font-mono text-xs rounded border transition-colors ${
                   selectedSigma.id === rule.id
                     ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
                     : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -901,10 +901,22 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
             <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
               {selectedSigma.title}
             </div>
-            <div className="text-[11px] text-slate-600 dark:text-slate-400">
+            <div className="text-xs text-slate-600 dark:text-slate-400">
               {selectedSigma.deviceCategory} · {selectedSigma.sourceType} · {selectedSigma.attackId} · {selectedSigma.capecId}
             </div>
-            <pre className="p-3 rounded-lg bg-slate-950 text-slate-100 font-mono text-[11px] leading-relaxed overflow-x-auto">
+            {/* [F10] Sigma 규칙 출처 메타데이터 — 매칭 화면에 저작자·라이선스·원본 저장소 표시 */}
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              저작자 {selectedSigma.author} · 라이선스 {selectedSigma.license} ·{' '}
+              <a
+                href={selectedSigma.source}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="underline decoration-dotted underline-offset-2 hover:text-blue-600 dark:hover:text-blue-400"
+              >
+                원본 저장소
+              </a>
+            </div>
+            <pre className="p-3 rounded-lg bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed overflow-x-auto">
               {selectedSigma.yamlSnippet}
             </pre>
           </div>

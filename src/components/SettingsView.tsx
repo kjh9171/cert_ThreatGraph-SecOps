@@ -168,7 +168,7 @@ export const SettingsView: React.FC<Props> = (props) => {
           <span className="font-semibold text-slate-900 dark:text-slate-100">현재 엔진 상태</span>
           <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">K={props.riskConfig.saturationK.toFixed(1)}</span>
           <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">반감기 {props.riskConfig.halfLifeHours}h</span>
-          <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${RISK_LEVEL_META[currentOrg.level].badgeClass}`}>
+          <span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${RISK_LEVEL_META[currentOrg.level].badgeClass}`}>
             Risk {currentOrg.score.toFixed(1)} · {currentOrg.level}
           </span>
           <span className="text-xs text-slate-500 dark:text-slate-400">분석 이벤트 {currentOrg.eventCount}건 반영</span>
@@ -196,7 +196,7 @@ export const SettingsView: React.FC<Props> = (props) => {
               </label>
               <input type="range" min={30} max={500} step={5} value={draftK} onChange={(e) => setDraftK(Number(e.target.value))} className="mt-2 w-full accent-blue-600" />
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                예상 등급 프리뷰: <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${RISK_LEVEL_META[previewLevel.level].badgeClass}`}>{previewLevel.score.toFixed(1)}점 · {previewLevel.level} ({RISK_LEVEL_META[previewLevel.level].labelKo})</span>
+                예상 등급 프리뷰: <span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${RISK_LEVEL_META[previewLevel.level].badgeClass}`}>{previewLevel.score.toFixed(1)}점 · {previewLevel.level} ({RISK_LEVEL_META[previewLevel.level].labelKo})</span>
                 <span className="ml-2">K가 작을수록 점수가 빠르게 포화됩니다.</span>
               </p>
             </div>
@@ -255,8 +255,8 @@ export const SettingsView: React.FC<Props> = (props) => {
                   <div key={k.keyId} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 text-sm dark:border-slate-800">
                     <span className="font-medium">{k.name}</span>
                     <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{k.maskedKey}</span>
-                    <span className="font-mono text-[11px] text-slate-400">{k.keyHashPrefix} · {k.tenantId}</span>
-                    <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${k.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800'}`}>{k.status}</span>
+                    <span className="font-mono text-xs text-slate-400">{k.keyHashPrefix} · {k.tenantId}</span>
+                    <span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${k.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800'}`}>{k.status}</span>
                     <span className="text-xs text-slate-400">최근 사용 {k.lastUsedAt ? k.lastUsedAt.slice(0, 16).replace('T', ' ') : '없음'}</span>
                     {k.status === 'ACTIVE' && (
                       <button type="button" onClick={() => props.onRevokeKey(k.keyId)} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-950/30"><Trash2 className="h-3.5 w-3.5" /> 폐기</button>
@@ -308,7 +308,7 @@ export const SettingsView: React.FC<Props> = (props) => {
                           {(['ADMIN', 'ANALYST', 'VIEWER'] as UserRole[]).map((r) => <option key={r} value={r}>{r}</option>)}
                         </select>
                       </td>
-                      <td className="py-2.5 pr-3"><span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${u.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300'}`}>{u.status}</span></td>
+                      <td className="py-2.5 pr-3"><span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${u.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300'}`}>{u.status}</span></td>
                       <td className="py-2.5 pr-3 tabular-nums">{u.failedLogins}</td>
                       <td className="py-2.5 pr-3 font-mono text-xs tabular-nums">{u.lastLoginAt ? u.lastLoginAt.slice(0, 16).replace('T', ' ') : '-'}</td>
                       <td className="py-2.5">{u.status === 'LOCKED' && <button type="button" onClick={() => props.onUnlockUser(u.userId)} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">잠금 해제</button>}</td>

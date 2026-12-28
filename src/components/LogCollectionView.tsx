@@ -404,7 +404,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
         {/* Execution Parameters Bar */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
           <div className="lg:col-span-4 space-y-1">
-            <label className="flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+            <label className="flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-400">
               <Calendar className="w-3 h-3" />
               <span>로그 기간 시작 (선택)</span>
             </label>
@@ -417,7 +417,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
           </div>
 
           <div className="lg:col-span-4 space-y-1">
-            <label className="flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+            <label className="flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-400">
               <Calendar className="w-3 h-3" />
               <span>로그 기간 종료 (선택)</span>
             </label>
@@ -499,7 +499,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                 [{lastRunSummary.batchName}] {lastRunSummary.totalLines}건 매핑 완료 (활성 {lastRunSummary.activeCount}건 · 억제 {lastRunSummary.suppressedCount}건)
               </span>
               {lastRunSummary.usedFallback && (
-                <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                   Sigma/로컬 폴백
                 </span>
               )}
@@ -549,7 +549,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
             </p>
           </div>
           {uploadedLog && (
-            <span className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-[10px] font-semibold text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+            <span className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-xs font-semibold text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
               {uploadedLog.format.toUpperCase()} · {(uploadedLog.size / 1024).toFixed(1)} KB
             </span>
           )}
@@ -578,13 +578,13 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
             </button>
           </div>
           <div className="lg:col-span-3 min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2">
-            <div className="text-[10px] text-slate-500 dark:text-slate-400">선택된 파일</div>
-            <div className="truncate font-mono text-[11px] text-slate-800 dark:text-slate-200" title={uploadedLog?.name}>
+            <div className="text-xs text-slate-500 dark:text-slate-400">선택된 파일</div>
+            <div className="truncate font-mono text-xs text-slate-800 dark:text-slate-200" title={uploadedLog?.name}>
               {uploadedLog?.name ?? '없음'}
             </div>
           </div>
           <div className="lg:col-span-3 space-y-1">
-            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">로그 소스 타입</label>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">로그 소스 타입</label>
             <select
               value={uploadSourceType}
               onChange={(e) => setUploadSourceType(e.target.value as LogSourceType)}
@@ -615,7 +615,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
         </div>
 
         {uploadedLog && (
-          <pre className="max-h-40 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-[10px] leading-relaxed text-slate-100 dark:border-slate-800">
+          <pre className="max-h-40 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 dark:border-slate-800">
             {uploadedLog.text.slice(0, 1200)}
           </pre>
         )}
@@ -650,7 +650,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                 로그 소스 이름
               </label>
               <input
@@ -664,7 +664,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                 로그 소스 타입 (장비군 자동 연동)
               </label>
               <select
@@ -695,7 +695,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                 제조사 / 장비명
               </label>
               <input
@@ -710,7 +710,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                 로그 포맷
               </label>
               <select
@@ -731,7 +731,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                 정규화 파서 · 매핑 설명
               </label>
               <input
@@ -747,7 +747,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
                 로그 샘플 페이로드 / 파일 바인딩
               </label>
               <div className="flex items-center gap-2">
@@ -765,7 +765,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                 <button
                   type="button"
                   onClick={() => payloadFileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
                 >
                   <Upload className="w-3 h-3" />
                   <span>로그 샘플 파일 불러오기</span>
@@ -779,7 +779,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
               onChange={(e) =>
                 setEditingCollector((p) => (p ? { ...p, samplePayload: e.target.value } : null))
               }
-              className="w-full p-2.5 font-mono text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100"
+              className="w-full p-2.5 font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100"
             />
           </div>
 
@@ -813,7 +813,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
               등록된 로그 소스 및 포맷 ({filteredCollectors.length})
             </h3>
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
             보안장비·서버·DB별 로그 포맷을 등록하고 샘플 또는 업로드 파일을 Sigma + Gemini 분석 파이프라인으로 전달합니다.
           </div>
         </div>
@@ -821,7 +821,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 <th className="py-2.5 px-3 whitespace-nowrap">상태</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">로그 소스 · 장비군</th>
                 <th className="py-2.5 px-3 min-w-[240px]">제조사 · 포맷</th>
@@ -845,7 +845,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleCollectorEnabled(col.id)}
-                        className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors ${
+                        className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border transition-colors ${
                           col.enabled
                             ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400'
                             : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
@@ -860,7 +860,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         {col.name}
                       </div>
-                      <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
                         {col.id} · {col.deviceCategory} · {col.sourceType}
                       </div>
                     </td>
@@ -869,15 +869,15 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                       <div className="font-medium text-slate-900 dark:text-slate-100">
                         {col.vendor}
                       </div>
-                      <div className="font-mono uppercase text-[11px] font-semibold text-blue-700 dark:text-blue-400">
+                      <div className="font-mono uppercase text-xs font-semibold text-blue-700 dark:text-blue-400">
                         {col.fileFormat}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
                         {col.parserNoteKo}
                       </div>
                     </td>
 
-                    <td className="py-3 px-3 whitespace-nowrap font-mono tabular-nums text-[11px]">
+                    <td className="py-3 px-3 whitespace-nowrap font-mono tabular-nums text-xs">
                       <div className="text-slate-800 dark:text-slate-200">
                         {col.lastCollectedAt
                           ? col.lastCollectedAt.slice(5, 19).replace('T', ' ')
@@ -900,7 +900,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                               `[${col.id}] ${col.vendor} ${col.fileFormat.toUpperCase()} 로그 분석`
                             )
                           }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
                         >
                           {isRunningThis ? (
                             <Loader2 className="w-3 h-3 animate-spin" />
@@ -955,7 +955,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 최근 로그 분석 및 ATT&amp;CK · CAPEC · CWE 매핑 결과 ({recentMappedEvents.length})
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 로그 소스·포맷과 자산 가중치를 기준으로 정규화 및 위험 점수를 산출한 결과입니다.
               </p>
             </div>
@@ -972,7 +972,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
                   <th className="py-2.5 px-3 whitespace-nowrap">로그 소스 · 포맷</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">공격자 → 공격 대상</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">매핑 결과 (ATT&amp;CK → CAPEC → CWE)</th>
@@ -996,19 +996,19 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                         <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {evt.deviceVendor || evt.deviceCategory}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="font-mono text-xs text-slate-500 dark:text-slate-400 truncate">
                           {evt.sourceType} · {evt.connectorId ?? 'manual-upload'}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                        <div className="font-mono text-xs text-slate-400 tabular-nums">
                           {evt.timestamp.slice(5, 19).replace('T', ' ')}
                         </div>
                       </td>
 
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                        <div className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
                           {evt.sourceIp || '출발지 미상'}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           → {evt.targetAssetName ?? evt.assetId}
                           {evt.dstIp ? ` (${evt.dstIp}${evt.dstPort ? `:${evt.dstPort}` : ''})` : ''}
                         </div>
@@ -1018,20 +1018,20 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                         <div className="font-mono font-semibold text-blue-700 dark:text-blue-400">
                           {evt.attackId || 'BENIGN'} → {evt.capecId || '-'}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           {tactic?.nameKo ?? (evt.tacticId || '정상')} · {evt.cweId || '-'}
                         </div>
                       </td>
 
                       <td className="py-3 px-3 space-y-1">
-                        <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded break-all">
+                        <div className="font-mono text-xs text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded break-all">
                           {evt.rawLog}
                         </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                        <div className="text-xs text-slate-600 dark:text-slate-400">
                           {evt.reasoningKo}
                         </div>
                         {evt.suppressedAsNoise && (
-                          <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                          <div className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             <span>오탐 억제: {evt.suppressionReason}</span>
                           </div>
@@ -1050,7 +1050,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                         >
                           {evt.assetRiskScore.toFixed(1)}
                         </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           {evt.suppressedAsNoise ? '억제됨' : `${evt.confidence}% 신뢰`}
                         </div>
                       </td>
@@ -1086,22 +1086,22 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                   <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                     {b.name}
                   </span>
-                  <span className="font-mono text-[11px] text-blue-700 dark:text-blue-400 shrink-0">
+                  <span className="font-mono text-xs text-blue-700 dark:text-blue-400 shrink-0">
                     {b.collectionMode === 'realtime' ? '실시간' : '기간/배치'}
                   </span>
                 </div>
                 {b.connectorSummary && (
-                  <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="font-mono text-xs text-slate-600 dark:text-slate-300">
                     로그 소스: {b.connectorSummary}
                   </div>
                 )}
-                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                <div className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   기간: {b.periodStart.slice(0, 16).replace('T', ' ')} ~ {b.periodEnd.slice(0, 16).replace('T', ' ')}
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="text-xs text-slate-600 dark:text-slate-400">
                   장비군: {b.deviceCategories.join(' · ')}
                 </div>
-                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                <div className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   수집 {b.totalLines}건 · 활성 {b.activeCount}건 · 억제 {b.suppressedCount}건
                 </div>
               </div>

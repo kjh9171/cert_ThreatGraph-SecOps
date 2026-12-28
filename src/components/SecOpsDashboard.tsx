@@ -290,7 +290,7 @@ export const SecOpsDashboard: React.FC<Props> = ({
                   );
                 })()}
               </div>
-              <p className="mt-3 text-[11px] text-slate-400 dark:text-slate-500">마지막 이벤트 {events[0] ? new Date(events[0].timestamp).toLocaleString('ko-KR') : '-'} · XAI 근거는 표 행의 [XAI 근거 보기]에서 확인</p>
+              <p className="mt-3 text-xs text-slate-400 dark:text-slate-500">마지막 이벤트 {events[0] ? new Date(events[0].timestamp).toLocaleString('ko-KR') : '-'} · XAI 근거는 표 행의 [XAI 근거 보기]에서 확인</p>
               <button type="button" onClick={() => events[0] && onOpenXai(events[0].id)} className="mt-2 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
                 최근 이벤트 XAI 보기
               </button>

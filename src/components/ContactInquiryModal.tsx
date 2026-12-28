@@ -179,7 +179,7 @@ export const ContactInquiryModal: React.FC<ContactInquiryModalProps> = ({ open, 
           <form onSubmit={handleSubmit} className="space-y-4 p-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <label htmlFor="inquiry-type" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                <label htmlFor="inquiry-type" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                   문의 유형
                 </label>
                 <select
@@ -198,7 +198,7 @@ export const ContactInquiryModal: React.FC<ContactInquiryModalProps> = ({ open, 
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="inquiry-name" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                <label htmlFor="inquiry-name" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                   이름
                 </label>
                 <input
@@ -212,7 +212,7 @@ export const ContactInquiryModal: React.FC<ContactInquiryModalProps> = ({ open, 
               </div>
 
               <div className="space-y-1 sm:col-span-2">
-                <label htmlFor="inquiry-email" className="flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                <label htmlFor="inquiry-email" className="flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-400">
                   <Mail className="h-3 w-3" />
                   회신받을 이메일
                 </label>
@@ -228,7 +228,7 @@ export const ContactInquiryModal: React.FC<ContactInquiryModalProps> = ({ open, 
               </div>
 
               <div className="space-y-1 sm:col-span-2">
-                <label htmlFor="inquiry-title" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                <label htmlFor="inquiry-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                   문의 제목
                 </label>
                 <input
@@ -243,10 +243,10 @@ export const ContactInquiryModal: React.FC<ContactInquiryModalProps> = ({ open, 
 
               <div className="space-y-1 sm:col-span-2">
                 <div className="flex items-center justify-between">
-                  <label htmlFor="inquiry-content" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  <label htmlFor="inquiry-content" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                     문의 내용
                   </label>
-                  <span className="font-mono text-[10px] tabular-nums text-slate-400">
+                  <span className="font-mono text-xs tabular-nums text-slate-400">
                     {form.content.length} / 5000
                   </span>
                 </div>
@@ -281,7 +281,7 @@ export const ContactInquiryModal: React.FC<ContactInquiryModalProps> = ({ open, 
               </div>
             )}
 
-            <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+            <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
                 입력한 이름과 이메일은 문의 회신 목적으로만 사용되며, 문의 내용은 관리자 Telegram 알림으로 전달됩니다.

@@ -289,7 +289,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
               <div className={`font-mono text-2xl font-semibold tabular-nums ${metric.tone}`}>
                 {metric.value}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">{metric.sub}</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">{metric.sub}</div>
             </div>
           );
         })}
@@ -300,7 +300,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">시간대별 시계열 추이</h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">1시간 버킷 · 이벤트 수</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">1시간 버킷 · 이벤트 수</p>
             </div>
             <Clock3 className="h-4 w-4 text-slate-400" />
           </div>
@@ -310,7 +310,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
               const avgRisk = bucket.total ? bucket.riskSum / bucket.total : 0;
               return (
                 <div key={bucket.key} className="flex min-w-[44px] flex-1 flex-col items-center justify-end gap-1">
-                  <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
                     {bucket.total}
                   </span>
                   <div
@@ -318,7 +318,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                     style={{ height }}
                     title={`${bucket.label} · ${bucket.total}건 · 평균 위험 ${avgRisk.toFixed(1)}`}
                   />
-                  <span className="whitespace-nowrap text-[9px] text-slate-500 dark:text-slate-400">
+                  <span className="whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
                     {bucket.label}
                   </span>
                 </div>
@@ -334,14 +334,14 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">목적지 포트 분포</h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">443 · 5432 · 8080 · 22 포함</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">443 · 5432 · 8080 · 22 포함</p>
             </div>
             <Network className="h-4 w-4 text-slate-400" />
           </div>
           <div className="space-y-2.5">
             {portStats.map((stat) => (
               <div key={stat.port} className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between text-xs">
                   <span className="font-mono text-slate-700 dark:text-slate-300">:{stat.port}</span>
                   <span className="tabular-nums text-slate-500 dark:text-slate-400">
                     {stat.count}건 · 평균 {(stat.riskSum / stat.count).toFixed(1)}
@@ -366,7 +366,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">5단계 공격 흐름</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Src IP → Dst Asset:Port → ATT&amp;CK → CAPEC → CWE
             </p>
           </div>
@@ -385,22 +385,22 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                     <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                       {flow.attackType}
                     </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       {flow.count}건 · 최고 위험 {flow.maxRisk.toFixed(1)}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${severity.className}`}>
+                    <span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${severity.className}`}>
                       {severity.label}
                     </span>
-                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${labelBadgeClass(flow.labelStatus)}`}>
+                    <span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${labelBadgeClass(flow.labelStatus)}`}>
                       {flow.labelStatus}
                     </span>
                     <button
                       type="button"
                       onClick={() => setXaiEventId(flow.eventId)}
                       title="이 흐름 대표 이벤트의 XAI 근거 보기"
-                      className="inline-flex items-center gap-1 rounded border border-blue-200 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40"
+                      className="inline-flex items-center gap-1 rounded border border-blue-200 px-1.5 py-0.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40"
                     >
                       <Eye className="h-3 w-3" />
                       XAI
@@ -417,8 +417,8 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                   ].map((step, index, steps) => (
                     <React.Fragment key={step.label}>
                       <div className="min-w-0 flex-1 rounded border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60">
-                        <div className="text-[9px] text-slate-500 dark:text-slate-400">{step.label}</div>
-                        <div className="mt-0.5 break-all font-mono text-[10px] font-medium text-slate-800 dark:text-slate-200">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">{step.label}</div>
+                        <div className="mt-0.5 break-all font-mono text-xs font-medium text-slate-800 dark:text-slate-200">
                           {step.value}
                         </div>
                       </div>
@@ -441,7 +441,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
         <div className="flex flex-col gap-2 border-b border-slate-200 p-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">수집 로그 &amp; 데이터 라벨</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               각 이벤트에 공격 유형과 라벨 상태를 적용했습니다. Gold 확정 시 지식 DB로 축적됩니다.
             </p>
           </div>
@@ -452,7 +452,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                 key={filter}
                 type="button"
                 onClick={() => setLabelFilter(filter)}
-                className={`whitespace-nowrap rounded px-2 py-1 text-[10px] font-semibold ${
+                className={`whitespace-nowrap rounded px-2 py-1 text-xs font-semibold ${
                   labelFilter === filter
                     ? 'bg-blue-600 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -465,7 +465,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[980px] text-left text-xs">
-            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
               <tr>
                 <th className="px-3 py-2 font-semibold">시간</th>
                 <th className="px-3 py-2 font-semibold">출발지</th>
@@ -482,38 +482,38 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                 const severity = severityLabel(event.riskScore);
                 return (
                   <tr key={event.id} className="align-top hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-slate-500 dark:text-slate-400">
                       {formatTimestamp(event.timestamp)}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-slate-700 dark:text-slate-300">
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-slate-700 dark:text-slate-300">
                       {event.srcIp}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">
-                      <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                      <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
                         {event.dstAsset.name}
                       </div>
-                      <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
                         :{event.dstPort} · {event.assetWeight.toFixed(2)}x
                       </div>
                     </td>
                     <td className="max-w-[260px] px-3 py-2">
-                      <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                      <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
                         {event.attackType}
                       </div>
-                      <code className="mt-0.5 block truncate text-[10px] text-slate-500 dark:text-slate-400" title={event.rawLogMasked}>
+                      <code className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400" title={event.rawLogMasked}>
                         {event.rawLogMasked}
                       </code>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-slate-600 dark:text-slate-300">
                       {event.attackId || '-'} / {event.capecId || '-'} / {event.cweId || '-'}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">
-                      <span className={`inline-flex rounded border px-1.5 py-0.5 text-[9px] font-semibold ${labelBadgeClass(event.labelStatus)}`}>
+                      <span className={`inline-flex rounded border px-1.5 py-0.5 text-xs font-semibold ${labelBadgeClass(event.labelStatus)}`}>
                         {event.labelStatus}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right">
-                      <span className={`inline-flex rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${severity.className}`}>
+                      <span className={`inline-flex rounded border px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums ${severity.className}`}>
                         {event.riskScore.toFixed(1)}
                       </span>
                     </td>
@@ -521,7 +521,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setXaiEventId(event.id)}
-                        className="mr-1 rounded border border-blue-200 px-2 py-1 text-[10px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40"
+                        className="mr-1 rounded border border-blue-200 px-2 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40"
                       >
                         XAI 근거
                       </button>
@@ -529,7 +529,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                         type="button"
                         disabled={event.labelStatus === 'GOLD' || event.labelStatus === 'BENIGN'}
                         onClick={() => onPromoteGold(event.id)}
-                        className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800"
+                        className="rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800"
                       >
                         {event.labelStatus === 'GOLD' ? 'GOLD' : 'Gold 확정'}
                       </button>

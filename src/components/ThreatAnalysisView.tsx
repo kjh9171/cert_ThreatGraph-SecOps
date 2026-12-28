@@ -142,9 +142,9 @@ export const ThreatAnalysisView: React.FC<Props> = ({ events, attackType, riskCt
                     <tr key={e.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800/60 dark:hover:bg-slate-800/40" onClick={() => onOpenDetection(e.id)}>
                       <td className="whitespace-nowrap py-2.5 pr-3 font-mono text-xs tabular-nums">{formatTimestamp(e.timestamp)}</td>
                       <td className="py-2.5 pr-3 font-mono text-xs">{e.srcIp} → {e.dstAsset.name}:{e.dstPort}</td>
-                      <td className="py-2.5 pr-3"><span className="font-medium">{e.attackType}</span> <span className="font-mono text-[11px] text-slate-400">{e.attackId}</span></td>
+                      <td className="py-2.5 pr-3"><span className="font-medium">{e.attackType}</span> <span className="font-mono text-xs text-slate-400">{e.attackId}</span></td>
                       <td className="max-w-[260px] truncate py-2.5 pr-3 font-mono text-xs" title={e.rawLogMasked}>{e.rawLogMasked}</td>
-                      <td className="py-2.5 pr-3"><span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${labelBadgeClass(e.labelStatus)}`}>{e.labelStatus}</span></td>
+                      <td className="py-2.5 pr-3"><span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${labelBadgeClass(e.labelStatus)}`}>{e.labelStatus}</span></td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{score.toFixed(1)}</td>
                       <td className="py-2.5">
                         <button type="button" onClick={(ev) => { ev.stopPropagation(); onOpenXai(e.id); }}
