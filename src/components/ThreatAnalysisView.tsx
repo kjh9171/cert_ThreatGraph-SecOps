@@ -4,6 +4,7 @@ import type { EnrichedSecurityEvent, RiskEngineConfig } from '../types/security'
 import { specEventRisk, type RiskEngineContext } from '../lib/risk-engine';
 import { listDetections } from '../lib/secops-api';
 import { parseHours } from '../lib/validation';
+import { useSecOps } from '../lib/secops-context';
 import { Card, EmptyState, HourlyBars, hourlyBuckets } from './SecOpsShared';
 import { formatTimestamp, labelBadgeClass } from '../lib/eventEnrichment';
 
@@ -24,7 +25,12 @@ const PERIODS: Array<{ label: string; hours: number }> = [
 
 /** 위협 상세 분석 (#3 /analysis/[attackType]) — 기간·검색조건을 URL 쿼리와 동기화해 링크 공유 가능 */
 export const ThreatAnalysisView: React.FC<Props> = ({ events, attackType, riskCtx, onOpenXai, onOpenDetection }) => {
+  const secops = useSecOps();
   const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  // 딥링크 필터: 전역 스토어(activeFilter) 우선, 없으면 URL 쿼리
+  const techniqueFilter = secops.activeFilter.techniqueId ?? initialParams.get('technique') ?? undefined;
+  const cweFilter = secops.activeFilter.cweId ?? initialParams.get('cwe') ?? undefined;
+  const capecFilter = secops.activeFilter.capecId ?? initialParams.get('capec') ?? undefined;
   const [hours, setHours] = useState(() => parseHours(initialParams.get('range')?.replace('h', ''), 168));
   const [searchOpen, setSearchOpen] = useState(false);
   const [srcIp, setSrcIp] = useState(() => initialParams.get('src') ?? '');
@@ -39,20 +45,31 @@ export const ThreatAnalysisView: React.FC<Props> = ({ events, attackType, riskCt
     if (dstIp) params.set('dst', dstIp);
     if (uri) params.set('uri', uri);
     if (statusCode) params.set('status', statusCode);
+    // 딥링크 필터는 URL에 보존해 공유 링크가 그대로 재현되게 한다
+    if (techniqueFilter) params.set('technique', techniqueFilter);
+    if (cweFilter) params.set('cwe', cweFilter);
+    if (capecFilter) params.set('capec', capecFilter);
     window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
-  }, [hours, srcIp, dstIp, uri, statusCode]);
+  }, [hours, srcIp, dstIp, uri, statusCode, techniqueFilter, cweFilter, capecFilter]);
 
-  const reset = () => { setSrcIp(''); setDstIp(''); setUri(''); setStatusCode(''); setHours(168); };
+  const reset = () => {
+    setSrcIp(''); setDstIp(''); setUri(''); setStatusCode(''); setHours(168);
+    secops.clearFilter();
+  };
 
-  const filtered = useMemo(
-    () => listDetections(events, {
+  const filtered = useMemo(() => {
+    const base = listDetections(events, {
       attackType: attackType === 'ALL' ? undefined : attackType,
       srcIp, dstIp, uri,
       statusCode: statusCode === '' ? null : Number(statusCode),
       hours: parseHours(hours),
-    }),
-    [events, attackType, srcIp, dstIp, uri, statusCode, hours]
-  );
+    });
+    return base.filter((e) =>
+      (!techniqueFilter || e.attackId === techniqueFilter) &&
+      (!cweFilter || e.cweId === cweFilter) &&
+      (!capecFilter || e.capecId === capecFilter)
+    );
+  }, [events, attackType, srcIp, dstIp, uri, statusCode, hours, techniqueFilter, cweFilter, capecFilter]);
 
   const hourly = useMemo(
     () => hourlyBuckets(filtered.map((e) => e.timestamp), hours <= 48 ? 1 : 24, hours <= 48 ? 12 : 7),
@@ -92,6 +109,19 @@ export const ThreatAnalysisView: React.FC<Props> = ({ events, attackType, riskCt
             <label className="space-y-1 text-xs text-slate-500 dark:text-slate-400">응답 코드<input className={inputCls + ' w-full'} value={statusCode} onChange={(e) => setStatusCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))} placeholder="200" /></label>
           </div>
         </Card>
+      )}
+
+      {(techniqueFilter || cweFilter || capecFilter || srcIp) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+          <span className="font-semibold">활성 필터:</span>
+          {techniqueFilter && <span className="rounded bg-blue-600 px-2 py-0.5 font-mono text-xs text-white">{techniqueFilter}</span>}
+          {cweFilter && <span className="rounded bg-blue-600 px-2 py-0.5 font-mono text-xs text-white">{cweFilter}</span>}
+          {capecFilter && <span className="rounded bg-blue-600 px-2 py-0.5 font-mono text-xs text-white">{capecFilter}</span>}
+          {srcIp && <span className="rounded bg-slate-700 px-2 py-0.5 font-mono text-xs text-white">src={srcIp}</span>}
+          <button type="button" onClick={reset} className="ml-auto rounded-lg border border-blue-300 px-2.5 py-1 text-xs font-semibold hover:bg-blue-100 dark:border-blue-800 dark:hover:bg-blue-950/60">
+            필터 초기화
+          </button>
+        </div>
       )}
 
       <Card title="시간대별 탐지 건수" desc={`${filtered.length}건 (선택 기간 ${hours}시간)`}>

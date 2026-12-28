@@ -9,12 +9,17 @@ import {
   Layers,
   Code2,
 } from 'lucide-react';
-import type { ThreatModelResult } from '../types/security';
+import type { AssetConfig, ThreatModelResult } from '../types/security';
+import { parseAssetCriticality } from '../lib/validation';
 
 interface ThreatModelingViewProps {
   threatModel: ThreatModelResult | null;
   onModelGenerated: (result: ThreatModelResult) => void;
   onNavigateToNavigator: () => void;
+  /** 전역 자산 중요도(M_asset 0.8~1.5) — 변경 시 Risk Score·XAI 분해에 즉시 전파 */
+  assets?: AssetConfig[];
+  assetCriticality?: Record<string, number>;
+  onUpdateAssetCriticality?: (assetId: string, value: number) => void;
 }
 
 const ARCHITECTURE_PRESETS = [
@@ -66,6 +71,9 @@ export const ThreatModelingView: React.FC<ThreatModelingViewProps> = ({
   threatModel,
   onModelGenerated,
   onNavigateToNavigator,
+  assets,
+  assetCriticality,
+  onUpdateAssetCriticality,
 }) => {
   const [serviceName, setServiceName] = useState(ARCHITECTURE_PRESETS[0].serviceName);
   const [complianceTarget, setComplianceTarget] = useState(ARCHITECTURE_PRESETS[0].complianceTarget);
@@ -150,6 +158,32 @@ export const ThreatModelingView: React.FC<ThreatModelingViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {assets && assets.length > 0 && onUpdateAssetCriticality && (
+        <section className="rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900" aria-label="자산 중요도">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">자산 중요도 M_asset (0.8~1.5)</h3>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            변경 즉시 해당 자산을 노린 모든 이벤트의 E_i와 대시보드 Risk Score, XAI 점수 분해에 반영됩니다.
+          </p>
+          <div className="mt-3 space-y-2">
+            {assets.map((asset) => {
+              const value = parseAssetCriticality(assetCriticality?.[asset.assetId] ?? asset.criticalityWeight);
+              return (
+                <div key={asset.assetId} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800">
+                  <span className="min-w-[180px] flex-1 text-sm font-medium">{asset.name}</span>
+                  <input
+                    type="range" min={0.8} max={1.5} step={0.05} value={value}
+                    onChange={(e) => onUpdateAssetCriticality(asset.assetId, Number(e.target.value))}
+                    className="w-40 accent-blue-600"
+                    aria-label={`${asset.name} 중요도`}
+                  />
+                  <span className="w-12 font-mono text-sm tabular-nums">{value.toFixed(2)}x</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Architecture Input & Tech Stack Builder */}
       <form
         onSubmit={runThreatModel}

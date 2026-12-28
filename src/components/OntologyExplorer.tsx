@@ -14,12 +14,15 @@ interface OntologyExplorerProps {
   techniques: AttackTechnique[];
   onInferMapping: (techniqueId: string) => Promise<void>;
   inferringId: string | null;
+  /** CAPEC/CWE 노드에서 연관 탐지 목록으로 딥링크 */
+  onOpenDetectionFilter?: (filter: { capecId?: string; cweId?: string; techniqueId?: string }) => void;
 }
 
 export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
   techniques,
   onInferMapping,
   inferringId,
+  onOpenDetectionFilter,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [mappingFilter, setMappingFilter] = useState<'all' | 'official' | 'llm-inferred' | 'unmapped'>('all');
@@ -228,6 +231,15 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                         <div className="text-xs text-slate-700 dark:text-slate-300">
                           {capec.nameKo}
                         </div>
+                        {onOpenDetectionFilter && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDetectionFilter({ capecId: capec.id })}
+                            className="mt-1 text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                          >
+                            연관 탐지 보기 →
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -258,6 +270,15 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                         <div className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">
                           {cwe.devsecopsGate}
                         </div>
+                        {onOpenDetectionFilter && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDetectionFilter({ cweId: cwe.id })}
+                            className="mt-1 text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                          >
+                            연관 탐지 보기 →
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>

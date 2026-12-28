@@ -15,6 +15,8 @@ interface Props {
   onOpenAnalysis: (attackType: string) => void;
   onOpenXai: (eventId: string) => void;
   onOpenDetection: (id: string) => void;
+  /** 의심 IP 클릭 → 해당 IP로 필터링된 위협 상세 분석으로 이동 */
+  onOpenAnalysisIp?: (srcIp: string) => void;
 }
 
 export const SecOpsDashboard: React.FC<Props> = ({
@@ -25,6 +27,7 @@ export const SecOpsDashboard: React.FC<Props> = ({
   onOpenAnalysis,
   onOpenXai,
   onOpenDetection,
+  onOpenAnalysisIp,
 }) => {
   const [explainOpen, setExplainOpen] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
@@ -239,7 +242,7 @@ export const SecOpsDashboard: React.FC<Props> = ({
             <Card title="의심 IP TOP 5">
               <div className="space-y-3">
                 {topIps.map((x) => (
-                  <HBar key={x.ip} label={x.ip} value={x.count} max={Math.max(1, ...topIps.map((y) => y.count))} valueText={`${x.count}건`} barClass="bg-amber-500 dark:bg-amber-400" />
+                  <HBar key={x.ip} label={x.ip} value={x.count} max={Math.max(1, ...topIps.map((y) => y.count))} valueText={`${x.count}건`} barClass="bg-amber-500 dark:bg-amber-400" onClick={onOpenAnalysisIp ? () => onOpenAnalysisIp(x.ip) : undefined} />
                 ))}
                 {topIps.length === 0 && <p className="text-xs text-slate-500">데이터 없음</p>}
               </div>

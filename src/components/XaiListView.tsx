@@ -44,7 +44,10 @@ export const XaiListView: React.FC<{
                     <span className="block truncate font-medium">{event.attackType} <span className="ml-1.5 font-mono text-[11px] text-slate-400">{event.id} · {event.attackId}</span></span>
                     <span className="block truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">{event.srcIp} → {event.dstAsset.name}:{event.dstPort} · {formatTimestamp(event.timestamp)}</span>
                   </span>
-                  <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${labelBadgeClass(event.labelStatus)}`}>{event.labelStatus}</span>
+                  <span className="flex flex-col items-end gap-0.5">
+                    <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${labelBadgeClass(event.labelStatus)}`}>{event.labelStatus}</span>
+                    {event.labelStatus === 'BENIGN' && <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">Gold 오탐 검증됨</span>}
+                  </span>
                 </button>
               ))}
             </div>

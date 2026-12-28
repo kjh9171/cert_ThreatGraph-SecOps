@@ -36,6 +36,10 @@ interface AttackNavigatorProps {
   inferringId: string | null;
   onNavigateToLogCollector: () => void;
   onNavigateToKnowledgeDb?: () => void;
+  /** 선택 기법 이벤트를 위협 상세 분석으로 딥링크 */
+  onOpenTechniqueAnalysis?: (techniqueId: string) => void;
+  /** 선택 기법을 킬체인 관제로 딥링크 */
+  onOpenTechniqueKillchain?: (techniqueId: string) => void;
 }
 
 const DEVICE_CATEGORY_OPTIONS: Array<'all' | DeviceCategory> = [
@@ -56,6 +60,8 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
   inferringId,
   onNavigateToLogCollector,
   onNavigateToKnowledgeDb,
+  onOpenTechniqueAnalysis,
+  onOpenTechniqueKillchain,
 }) => {
   const [layerMode, setLayerMode] = useState<NavigatorLayerMode>('detections');
   const [selectedTechId, setSelectedTechId] = useState<string>('T1190');
@@ -607,6 +613,24 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
                       className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
                     >
                       지식 DB 라벨 검수
+                    </button>
+                  )}
+                  {onOpenTechniqueAnalysis && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTechniqueAnalysis(selectedTechId)}
+                      className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:underline"
+                    >
+                      위협 상세 분석 ({selectedTechId})
+                    </button>
+                  )}
+                  {onOpenTechniqueKillchain && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTechniqueKillchain(selectedTechId)}
+                      className="text-[11px] font-medium text-red-600 dark:text-red-400 hover:underline"
+                    >
+                      킬체인에서 보기
                     </button>
                   )}
                 </div>

@@ -44,6 +44,8 @@ interface DetectionKillChainViewProps {
   onAddAnalyzedBatch: (newEvents: AnalyzedEvent[], batch: LogCollectionBatch) => void;
   onNavigateToNavigator: () => void;
   onNavigateToLogConfig?: () => void;
+  /** 오탐 억제 토글 — 전역 스토어에 전파되어 대시보드·히트맵·리포트·감사로그에 즉시 반영 */
+  onToggleSuppress?: (eventId: string) => void;
 }
 
 const HETEROGENEOUS_SCENARIOS = [
@@ -102,6 +104,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
   onAddAnalyzedBatch,
   onNavigateToNavigator,
   onNavigateToLogConfig,
+  onToggleSuppress,
 }) => {
   const [ingestTab, setIngestTab] = useState<'batch' | 'realtime'>('batch');
   const [sourceType, setSourceType] = useState<LogSourceType | 'auto-heterogeneous'>('auto-heterogeneous');
@@ -841,6 +844,19 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                         <div className="text-[10px] text-slate-500 dark:text-slate-400">
                           {evt.suppressedAsNoise ? '억제됨' : `${evt.confidence}% 신뢰`}
                         </div>
+                        {onToggleSuppress && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleSuppress(evt.id)}
+                            className={`mt-1.5 rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                              evt.suppressedAsNoise
+                                ? 'border-slate-300 text-slate-500 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800'
+                                : 'border-red-200 text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-950/30'
+                            }`}
+                          >
+                            {evt.suppressedAsNoise ? '억제 해제' : '오탐 억제'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

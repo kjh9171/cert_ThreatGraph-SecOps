@@ -70,7 +70,8 @@ import { enrichEvents } from './lib/eventEnrichment';
 import { buildRiskExplanation } from './lib/riskExplainer';
 import { applyOverrides, specOrgRiskScore } from './lib/risk-engine';
 import { MOCK_API_KEYS, MOCK_ASSETS, MOCK_AUDIT_LOGS, MOCK_EVENTS, MOCK_USERS } from './lib/mock-data';
-import { parseAssetCriticality } from './lib/validation';
+import { parseAssetCriticality, parseSaturationK } from './lib/validation';
+import { SecOpsProvider, type GoldLabel, type SecOpsContextFilter, type SecOpsState } from './lib/secops-context';
 
 type ActiveSection =
   | 'dashboard'
@@ -207,6 +208,7 @@ export default function App() {
   const [assetCriticality, setAssetCriticality] = useState<Record<string, number>>(() =>
     Object.fromEntries(MOCK_ASSETS.map((a) => [a.assetId, parseAssetCriticality(a.criticalityWeight)]))
   );
+  const [activeFilter, setActiveFilter] = useState<SecOpsContextFilter>({});
 
   const notify = (message: string) => setToast({ type: 'success', message });
   const addAudit = (action: string, target: string, beforeValue: string, afterValue: string) => {
@@ -509,6 +511,112 @@ export default function App() {
     notify('위험도 엔진 설정을 저장했습니다. 대시보드 점수가 즉시 재계산됩니다.');
   };
 
+  // ── 전역 스토어 액션 (단일 소스 오브 트루스: App 상태 → SecOpsProvider 배포) ──
+  const navigateWithFilter = (route: string, filter: SecOpsContextFilter) => {
+    setActiveFilter(filter);
+    if (filter.detectionId) {
+      openDetection(filter.detectionId);
+      return;
+    }
+    const section = (PATH_SECTION[route] ?? (route as ActiveSection)) as ActiveSection;
+    const basePath =
+      section === 'analysis' ? `/analysis/${encodeURIComponent(filter.attackType ?? 'ALL')}` : routePath(section);
+    const params = new URLSearchParams();
+    if (filter.techniqueId) params.set('technique', filter.techniqueId);
+    if (filter.cweId) params.set('cwe', filter.cweId);
+    if (filter.capecId) params.set('capec', filter.capecId);
+    if (filter.srcIp) params.set('src', filter.srcIp);
+    const query = params.toString();
+    window.history.pushState(null, '', query ? `${basePath}?${query}` : basePath);
+    applyRoute();
+  };
+
+  const setGoldLabel = (id: string, label: GoldLabel) => {
+    const mapped: LabelStatus = label === 'TRUE_POSITIVE' ? 'GOLD' : label === 'FALSE_POSITIVE' ? 'BENIGN' : 'PENDING';
+    handleDetectionOverride(id, { labelStatus: mapped });
+    if (events.some((e) => e.id === id)) {
+      setLabelOverrides((p) => ({ ...p, [id]: mapped }));
+    }
+  };
+
+  const toggleSuppress = (id: string) => {
+    const real = events.find((e) => e.id === id);
+    const current = detectionOverrides[id]?.suppressed ?? real?.suppressedAsNoise ?? false;
+    handleDetectionOverride(id, { suppressed: !current });
+    if (real) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === id ? { ...e, suppressedAsNoise: !e.suppressedAsNoise, suppressionReason: !e.suppressedAsNoise ? '운영자 수동 억제 (킬체인 관제)' : undefined } : e))
+      );
+    }
+  };
+
+  const updateAssetCriticality = (assetId: string, value: number) => {
+    const clamped = parseAssetCriticality(value);
+    const before = assetCriticality[assetId];
+    setAssetCriticality((p) => ({ ...p, [assetId]: clamped }));
+    if (before !== clamped) {
+      addAudit('ASSET_CRITICALITY_UPDATE', assetId, String(before ?? '-'), clamped.toFixed(2));
+    }
+  };
+
+  const secopsValue: SecOpsState = useMemo(
+    () => ({
+      events: platformEvents,
+      saturationK: riskConfig.saturationK,
+      assetCriticalityMap: assetCriticality,
+      activeFilter,
+      selectedDetectionId: detailId ?? globalXaiId,
+      riskSummary: platformOrg,
+      setSaturationK: (k) => handleSaveRiskConfig({ ...riskConfig, saturationK: parseSaturationK(k) }),
+      updateAssetCriticality,
+      setGoldLabel,
+      toggleSuppress,
+      openXaiDrawer: setGlobalXaiId,
+      closeXaiDrawer: () => setGlobalXaiId(null),
+      navigateWithFilter,
+      clearFilter: () => setActiveFilter({}),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [platformEvents, riskConfig, assetCriticality, activeFilter, detailId, globalXaiId, platformOrg, events, detectionOverrides]
+  );
+
+  // 히트맵용 이벤트: 실데이터 우선, 없으면 플랫폼 목업(억제 오버라이드 반영)을 어댑터로 변환
+  const navigatorEvents = useMemo<AnalyzedEvent[]>(() => {
+    if (events.length > 0) {
+      return events.map((e) => {
+        const o = detectionOverrides[e.id];
+        if (!o?.suppressed && !o?.labelStatus) return e;
+        return {
+          ...e,
+          suppressedAsNoise: o.suppressed ?? e.suppressedAsNoise,
+        };
+      });
+    }
+    return platformEvents.map((e) => ({
+      id: e.id,
+      timestamp: e.timestamp,
+      sourceType: e.sourceType,
+      deviceCategory: '단일 보안장비',
+      assetId: e.dstAsset.assetId,
+      targetAssetName: e.dstAsset.name,
+      dstIp: e.dstAsset.assetId,
+      dstPort: e.dstPort,
+      sourceIp: e.srcIp,
+      rawLog: e.rawLogMasked,
+      attackId: e.attackId,
+      tacticId: e.tacticId,
+      capecId: e.capecId,
+      cweId: e.cweId,
+      matchedBy: 'Local Heuristic',
+      confidence: e.confidence,
+      baseSeverityScore: e.baseSeverity,
+      assetRiskScore: e.riskScore,
+      suppressedAsNoise: e.labelStatus === 'BENIGN' || Boolean(detectionOverrides[e.id]?.suppressed),
+      suppressionReason: e.labelStatus === 'BENIGN' ? '오탐(BENIGN) 판정' : undefined,
+      reasoningKo: e.reasoningKo,
+    }));
+  }, [events, platformEvents, detectionOverrides]);
+
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
   return (
@@ -773,7 +881,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Active Workspace View */}
+          {/* Active Workspace View — 전역 스토어 컨텍스트로 감싸 13개 메뉴가 단일 상태 참조 */}
+          <SecOpsProvider value={secopsValue}>
           {detailId ? (
             <DetectionDetailPage
               event={platformEvents.find((e) => e.id === detailId) ?? null}
@@ -792,6 +901,7 @@ export default function App() {
               onOpenAnalysis={(t) => navigateTo('analysis', t)}
               onOpenXai={setGlobalXaiId}
               onOpenDetection={openDetection}
+              onOpenAnalysisIp={(srcIp) => navigateWithFilter('analysis', { srcIp })}
             />
           ) : activeSection === 'ingestion' ? (
             <IngestionStatusView
@@ -842,13 +952,15 @@ export default function App() {
           ) : activeSection === 'navigator' && (
             <AttackNavigator
               techniques={techniques}
-              events={events}
+              events={navigatorEvents}
               batches={batches}
               threatModel={threatModel}
               onInferMapping={handleInferMapping}
               inferringId={inferringId}
               onNavigateToLogCollector={() => navigateTo('log-collection')}
               onNavigateToKnowledgeDb={() => navigateTo('data-labeling')}
+              onOpenTechniqueAnalysis={(techniqueId) => navigateWithFilter('analysis', { techniqueId })}
+              onOpenTechniqueKillchain={(techniqueId) => navigateWithFilter('killchain', { techniqueId })}
             />
           )}
 
@@ -893,17 +1005,21 @@ export default function App() {
               threatModel={threatModel}
               onModelGenerated={(result) => setThreatModel(result)}
               onNavigateToNavigator={() => navigateTo('navigator')}
+              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
+              assetCriticality={assetCriticality}
+              onUpdateAssetCriticality={updateAssetCriticality}
             />
           )}
 
           {activeSection === 'detection' && (
             <DetectionKillChainView
-              events={events}
+              events={navigatorEvents}
               batches={batches}
               killChains={killChains}
               onAddAnalyzedBatch={handleAddAnalyzedBatch}
               onNavigateToNavigator={() => navigateTo('navigator')}
               onNavigateToLogConfig={() => navigateTo('log-collection')}
+              onToggleSuppress={toggleSuppress}
             />
           )}
 
@@ -912,8 +1028,10 @@ export default function App() {
               techniques={techniques}
               onInferMapping={handleInferMapping}
               inferringId={inferringId}
+              onOpenDetectionFilter={(filter) => navigateWithFilter('analysis', filter)}
             />
           )}
+          </SecOpsProvider>
         </main>
 
         <footer className="border-t border-slate-200 px-4 py-4 dark:border-slate-800 lg:px-6">
