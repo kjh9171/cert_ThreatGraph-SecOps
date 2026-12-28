@@ -913,7 +913,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'SQL Injection Union/Boolean Probe in WAF HTTP Payload',
     sourceType: 'WAF',
@@ -931,7 +931,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'SSRF Cloud Metadata (169.254.169.254) Access Attempt',
     sourceType: 'WAF',
@@ -949,7 +949,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Suspicious Shell Execution & Ingress Tool Download',
     sourceType: 'Linux-Audit',
@@ -967,7 +967,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Kubernetes Privileged Exec or HostPath Escape Attempt',
     sourceType: 'K8s-Audit',
@@ -985,7 +985,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'CloudTrail Stolen IAM Role Lateral Access / S3 Enumeration',
     sourceType: 'CloudTrail',
@@ -1003,7 +1003,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Path Traversal or Web Shell Upload Probe',
     sourceType: 'Nginx',
@@ -1021,7 +1021,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'NGFW / IPS Exploit Signature & Lateral Port Sweep',
     sourceType: 'Firewall/IPS',
@@ -1039,7 +1039,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'DNS Tunneling & Suspicious Outbound C2 Beaconing Flow',
     sourceType: 'Network-Flow',
@@ -1057,7 +1057,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Database Audit Bulk Dump, COPY PROGRAM & Privilege Grant',
     sourceType: 'DB-Audit',
@@ -1075,7 +1075,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'Windows Event / Sysmon Encoded PowerShell & LSASS Access',
     sourceType: 'Windows-Event',
@@ -1093,7 +1093,7 @@ export const SIGMA_RULES: SigmaRule[] = [
     // [F10] Sigma 스펙 관행 출처 메타데이터 — 저작자·라이선스·원본 저장소.
     // 매칭 화면(DetectionKillChainView)과 리포트(RiskReportView)에 작성자를 표시한다.
     author: 'ThreatGraph SecOps', // 규칙 저작자(사내 탐지엔진 팀)
-    license: 'Proprietary', // 라이선스: 사내 정책 표기 SPDX 미사용 — LICENSE 파일 도입 시 일괄 갱신
+    license: 'MIT', // 라이선스: 오픈소스(MIT) — public 저장소 정합성 결정(2026-12-29)
     source: 'https://github.com/kjh9171/cert_ThreatGraph-SecOps', // 규칙 원본 저장소
     title: 'SIEM CEF / Correlation Alert Forwarding (Multi-Source)',
     sourceType: 'SIEM-CEF',
