@@ -47,6 +47,54 @@ export interface PersistStore {
 }
 
 // ---------------------------------------------------------------------------
+// events 벌크 upsert SQL 생성 (saveEvents 전용 — 회귀 테스트 대상)
+// ---------------------------------------------------------------------------
+
+export interface EventUpsertQuery {
+  /** 실행할 SQL — 행마다 ($a, $b, $c::jsonb) 튜플을 N개 포함한다. */
+  text: string;
+  /** pg에 바인딩할 파라미터 값 — 행당 tenant_id, id, payload(JSON 문자열) 3개. */
+  values: unknown[];
+}
+
+/**
+ * events 벌크 upsert SQL을 생성한다.
+ *
+ * [버그 수정 — 운영 08P01] 원래 saveEvents는 placeholder 3개($1,$2,$3) SQL에
+ * 이벤트 배열 전체(`events.map(...)`)를 values로 넘겼다. node-postgres는
+ * 최상위 배열의 요소를 파라미터 1개로 바인딩하므로 N≠3인 모든 배치에서
+ * "bind message supplies N parameters, but prepared statement requires 3"
+ * (SQLSTATE 08P01)로 실패했다. 이제 행 수 N만큼 ($3i+1..$3i+3) placeholder
+ * 튜플을 생성하고, 모든 값은 values 배열로만 바인딩한다 — SQL 문자열에는
+ * placeholder 토큰만 결합되며 값은 절대 문자열 결합되지 않는다.
+ *
+ * [멱등성] 배치 내 id 중복은 last-write-wins로 병합한다. 같은 id 행이
+ * 한 문장에서 두 번 upsert되면 나는 "ON CONFLICT DO UPDATE cannot affect
+ * row a second time" 오류를 예방한다.
+ *
+ * @throws events가 비어 있으면 Error — 호출부(saveEvents)가 사전에 걸러야 한다.
+ */
+export function buildEventUpsertQuery(tenantId: string, events: PersistedEvent[]): EventUpsertQuery {
+  if (events.length === 0) {
+    throw new Error('buildEventUpsertQuery: events는 1건 이상이어야 합니다.');
+  }
+  const byId = new Map<string, PersistedEvent>();
+  for (const event of events) byId.set(event.id, event); // 중복 id는 마지막 값으로 병합
+  const rows: string[] = [];
+  const values: unknown[] = [];
+  for (const event of byId.values()) {
+    const base = values.length; // 행당 3개 파라미터 — 행 시작 인덱스
+    rows.push(`($${base + 1}, $${base + 2}, $${base + 3}::jsonb)`);
+    values.push(tenantId, event.id, JSON.stringify(event.payload));
+  }
+  const text =
+    'INSERT INTO events (tenant_id, id, payload) VALUES ' +
+    rows.join(', ') +
+    ' ON CONFLICT (tenant_id, id) DO UPDATE SET payload = EXCLUDED.payload';
+  return { text, values };
+}
+
+// ---------------------------------------------------------------------------
 // Postgres 구현 (RLS + tenant 스코프)
 // ---------------------------------------------------------------------------
 
@@ -92,14 +140,8 @@ class PostgresPersistStore implements PersistStore {
 
   async saveEvents(tenantId: string, events: PersistedEvent[]): Promise<void> {
     if (events.length === 0) return;
-    await this.withTenant(tenantId, (client) =>
-      client.query(
-        `INSERT INTO events (tenant_id, id, payload)
-         VALUES ($1, $2, $3::jsonb)
-         ON CONFLICT (tenant_id, id) DO UPDATE SET payload = EXCLUDED.payload`,
-        events.map((e) => [tenantId, e.id, JSON.stringify(e.payload)])
-      )
-    );
+    const { text, values } = buildEventUpsertQuery(tenantId, events);
+    await this.withTenant(tenantId, (client) => client.query(text, values));
   }
 
   async loadEvents(tenantId: string): Promise<PersistedEvent[]> {
@@ -345,7 +387,15 @@ export function getPersistStore(): PersistStore {
   if (storeInstance) return storeInstance;
   const databaseUrl = process.env.DATABASE_URL;
   if (databaseUrl) {
-    storeInstance = new PostgresPersistStore(new Pool({ connectionString: databaseUrl }));
+    const pool = new Pool({ connectionString: databaseUrl });
+    // [신뢰성] Neon은 유휴(connection idle) DB 연결을 강제 종료한다. 유휴 클라이언트의
+    // 'error' 이벤트가 핸들러 없이 발생하면 uncaught exception으로 서버리스 함수가
+    // 죽는다(운영 로그에서 "terminating connection due to administrator command"
+    // → exit 129 두 차례 관측). 로깅만 하고, 다음 요청은 풀이 새 연결로 자동 복구한다.
+    pool.on('error', (err) => {
+      console.error('[persist] 유휴 DB 연결 오류(무시하고 자동 복구):', err.message);
+    });
+    storeInstance = new PostgresPersistStore(pool);
   } else {
     storeInstance = new FilePersistStore(process.env.DEV_DATA_DIR || join(process.cwd(), '.data'));
   }
