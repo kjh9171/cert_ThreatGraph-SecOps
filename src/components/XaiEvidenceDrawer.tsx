@@ -16,6 +16,8 @@ interface XaiEvidenceDrawerProps {
   open: boolean;
   explanation: RiskExplanation | null;
   onClose: () => void;
+  /** 전체 상세페이지(/detections/[id])로 열기 */
+  onOpenFullDetail?: (eventId: string) => void;
 }
 
 const BreakdownRow: React.FC<{ label: string; formula: string; value: string }> = ({
@@ -60,6 +62,7 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
   open,
   explanation,
   onClose,
+  onOpenFullDetail,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -104,6 +107,15 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
               </div>
             </div>
           </div>
+          {onOpenFullDetail && (
+            <button
+              type="button"
+              onClick={() => onOpenFullDetail(explanation.eventId)}
+              className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-700"
+            >
+              전체 상세페이지로 열기
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}

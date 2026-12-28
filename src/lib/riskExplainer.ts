@@ -10,7 +10,7 @@
  * 동일 스키마(score/start/end)로 대체 끼워 넣으면 된다.
  */
 import type { EnrichedSecurityEvent } from '../types/security';
-import { computeEventRisk, type EventRiskBreakdown } from './riskScore';
+import { computeEventRisk, type EventRiskBreakdown, type EventRiskOptions } from './riskScore';
 
 export interface KeywordAttribution {
   token: string;
@@ -311,9 +311,10 @@ function buildRecommendedActions(
 
 export function buildRiskExplanation(
   event: EnrichedSecurityEvent,
-  now: Date = new Date()
+  now: Date = new Date(),
+  riskOptions?: EventRiskOptions
 ): RiskExplanation {
-  const breakdown = computeEventRisk(event, now);
+  const breakdown = computeEventRisk(event, now, riskOptions);
   const highlights = extractKeywords(event.rawLogMasked, event.confidence);
   const family = dominantFamily(highlights, event.cweId);
 

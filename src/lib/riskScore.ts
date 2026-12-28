@@ -133,20 +133,81 @@ export interface EventRiskBreakdown {
   eventScore: number;
 }
 
+/** 지시서 명세의 공격 유형별 기본 점수 S_attack */
+export const ATTACK_BASE_SCORES: Record<string, number> = {
+  FILE_UPLOAD: 25,
+  SQLI: 22,
+  PATH_TRAVERSAL: 20,
+  INSECURE_AUTH: 18,
+  XSS: 16,
+  SMTP_ANOMALY: 14,
+};
+
+/** CWE → 지시서 공격 패밀리 (S_attack 조회용). 매핑 없으면 null → 심각도 환산 폴백 */
+export function attackFamilyOf(cweId: string, sourceType?: string): string | null {
+  if (sourceType && /smtp/i.test(sourceType)) return 'SMTP_ANOMALY';
+  switch (cweId) {
+    case 'CWE-434':
+      return 'FILE_UPLOAD';
+    case 'CWE-89':
+    case 'CWE-564':
+      return 'SQLI';
+    case 'CWE-22':
+    case 'CWE-98':
+    case 'CWE-73':
+      return 'PATH_TRAVERSAL';
+    case 'CWE-287':
+    case 'CWE-521':
+    case 'CWE-798':
+    case 'CWE-1110':
+    case 'CWE-307':
+      return 'INSECURE_AUTH';
+    case 'CWE-79':
+    case 'CWE-80':
+      return 'XSS';
+    default:
+      return null;
+  }
+}
+
+export interface EventRiskOptions {
+  halfLifeHours?: number;
+  /** 지정 시 패밀리별 S_attack 사용 (미지정 패밀리는 심각도×2.5 폴백) */
+  baseScores?: Record<string, number>;
+  assetClampMin?: number;
+  assetClampMax?: number;
+  /** 자산 중요도 오버라이드 (설정 탭 0.8~1.5) — assetId 기준 */
+  assetCriticality?: Record<string, number>;
+}
+
 export function computeEventRisk(
   event: EnrichedSecurityEvent,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: EventRiskOptions = {}
 ): EventRiskBreakdown {
-  const baseScore = clamp(event.baseSeverity, 1, MAX_BASE_SEVERITY) * BASE_SCORE_SCALE;
+  const family = attackFamilyOf(event.cweId, event.sourceType);
+  const mapped = family ? options.baseScores?.[family] : undefined;
+  const baseScore =
+    mapped !== undefined
+      ? clamp(mapped, 0, 25)
+      : clamp(event.baseSeverity, 1, MAX_BASE_SEVERITY) * BASE_SCORE_SCALE;
   const confidence = clamp(event.confidence, 0, 100) / 100;
   const statusCode = extractStatusCode(event.rawLogMasked);
   const statusMultiplier = getStatusMultiplier(statusCode);
-  const assetMultiplier = clamp(event.assetWeight, 1, 2);
+  const rawAsset =
+    options.assetCriticality?.[event.dstAsset.assetId] ?? event.assetWeight;
+  const assetMultiplier = clamp(
+    rawAsset,
+    options.assetClampMin ?? 1,
+    options.assetClampMax ?? 2
+  );
+  const lambda =
+    Math.LN2 / Math.max(0.1, options.halfLifeHours ?? RISK_HALF_LIFE_HOURS);
 
   const eventTime = new Date(event.timestamp);
   const reference = Number.isNaN(eventTime.getTime()) ? now : eventTime;
   const hoursElapsed = Math.max(0, (now.getTime() - reference.getTime()) / 3_600_000);
-  const timeDecay = Math.exp(-DECAY_LAMBDA * hoursElapsed);
+  const timeDecay = Math.exp(-lambda * hoursElapsed);
 
   return {
     baseScore,
@@ -166,6 +227,15 @@ export interface OrgRiskScoreOptions {
   windowHours?: number | null;
   /** 포화 상수 K. 트래픽 규모별 튜닝 값. */
   saturationK?: number;
+  halfLifeHours?: number;
+  baseScores?: Record<string, number>;
+  assetClampMin?: number;
+  assetClampMax?: number;
+  assetCriticality?: Record<string, number>;
+  /** 오탐(BENIGN) 이벤트 제외 여부 — 지시서 명세 기본값 true */
+  excludeBenign?: boolean;
+  /** 억제(suppressed) 오버라이드 이벤트 ID 집합 */
+  excludedIds?: ReadonlySet<string>;
 }
 
 export interface OrgRiskScoreResult {
@@ -198,7 +268,14 @@ export function computeOrgRiskScore(
   const windowHours = options.windowHours ?? null;
   const saturationK = Math.max(1, options.saturationK ?? DEFAULT_SATURATION_K);
 
-  const inWindow = events.filter((event) => {
+  const excludeBenign = options.excludeBenign ?? true;
+  const counted = events.filter((event) => {
+    if (excludeBenign && event.labelStatus === 'BENIGN') return false;
+    if (options.excludedIds?.has(event.id)) return false;
+    return true;
+  });
+
+  const inWindow = counted.filter((event) => {
     const time = new Date(event.timestamp).getTime();
     if (Number.isNaN(time)) return false;
     if (windowHours === null) return true;
@@ -237,7 +314,13 @@ export function computeOrgRiskScore(
   const ipCounts = new Map<string, number>();
 
   for (const event of inWindow) {
-    const eventScore = computeEventRisk(event, now).eventScore;
+    const eventScore = computeEventRisk(event, now, {
+      halfLifeHours: options.halfLifeHours,
+      baseScores: options.baseScores,
+      assetClampMin: options.assetClampMin,
+      assetClampMax: options.assetClampMax,
+      assetCriticality: options.assetCriticality,
+    }).eventScore;
     rawScore += eventScore;
     const type = event.attackType || '미분류';
     attackScoreSums.set(type, (attackScoreSums.get(type) ?? 0) + eventScore);

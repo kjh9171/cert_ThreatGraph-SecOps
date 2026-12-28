@@ -2,15 +2,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BookOpen,
+  BrainCircuit,
   Database,
+  FileText,
   GitBranch,
   Grid,
+  LayoutDashboard,
   Loader2,
   MessageSquare,
   Moon,
+  ScanSearch,
+  Settings,
   Shield,
   ShieldAlert,
   Sun,
+  UploadCloud,
   CheckCircle2,
   AlertTriangle,
   X,
@@ -24,14 +30,22 @@ import {
 } from './data/knowledgeBase';
 import type {
   AnalyzedEvent,
+  ApiKeyRecord,
+  AppUser,
   AssetConfig,
   AttackTechnique,
+  AuditLogEntry,
   CustomKnowledgeRecord,
+  DetectionOverride,
   LabelStatus,
   LogCollectionBatch,
   LogCollectorConfig,
+  NotificationConfig,
+  RiskEngineConfig,
   ThreatModelResult,
+  UserRole,
 } from './types/security';
+import { DEFAULT_RISK_ENGINE_CONFIG } from './types/security';
 import { AttackNavigator } from './components/AttackNavigator';
 import { OntologyExplorer } from './components/OntologyExplorer';
 import { ThreatModelingView } from './components/ThreatModelingView';
@@ -44,8 +58,27 @@ import { ServiceGuideModal } from './components/ServiceGuideModal';
 import { maskSensitive, sha256Hex } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
+import { SecOpsDashboard } from './components/SecOpsDashboard';
+import { IngestionStatusView } from './components/IngestionStatusView';
+import { ThreatAnalysisView } from './components/ThreatAnalysisView';
+import { XaiListView } from './components/XaiListView';
+import { ReportsView } from './components/ReportsView';
+import { SettingsView } from './components/SettingsView';
+import { DetectionDetailPage } from './components/DetectionDetailPage';
+import { XaiEvidenceDrawer } from './components/XaiEvidenceDrawer';
+import { enrichEvents } from './lib/eventEnrichment';
+import { buildRiskExplanation } from './lib/riskExplainer';
+import { applyOverrides } from './lib/risk-engine';
+import { MOCK_API_KEYS, MOCK_ASSETS, MOCK_AUDIT_LOGS, MOCK_EVENTS, MOCK_USERS } from './lib/mock-data';
+import { parseAssetCriticality } from './lib/validation';
 
 type ActiveSection =
+  | 'dashboard'
+  | 'ingestion'
+  | 'analysis'
+  | 'xai'
+  | 'reports'
+  | 'settings'
   | 'navigator'
   | 'log-collection'
   | 'log-analysis'
@@ -54,15 +87,75 @@ type ActiveSection =
   | 'threat-model'
   | 'ontology';
 
-const NAV_ITEMS: { id: ActiveSection; label: string; sub: string; icon: React.FC<{ className?: string }> }[] = [
-  { id: 'navigator', label: 'ATT&CK 히트맵', sub: 'Navigator 매트릭스', icon: Grid },
-  { id: 'log-collection', label: '로그 수집 설정', sub: '포맷 · 업로드 · 파이프라인', icon: Database },
-  { id: 'log-analysis', label: '로그 분석 & 공격 흐름', sub: '시계열 · 포트 · 킬체인', icon: Activity },
-  { id: 'data-labeling', label: '데이터 라벨링 & 지식 DB', sub: 'Gold · RAG · Sigma/STIX', icon: ShieldAlert },
-  { id: 'detection', label: '킬체인 탐지 관제', sub: 'Sigma · LLM · 오탐억제', icon: Activity },
-  { id: 'threat-model', label: '위협 모델링', sub: 'DevSecOps 게이트', icon: Shield },
-  { id: 'ontology', label: '온톨로지 & STIX', sub: 'CAPEC · CWE · CVE', icon: GitBranch },
+type NavItem = { id: ActiveSection; label: string; sub: string; icon: React.FC<{ className?: string }> };
+
+const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
+  {
+    title: '핵심 관제',
+    items: [
+      { id: 'dashboard', label: '통합 대시보드', sub: 'Risk Score · 경로 · 상위 IP', icon: LayoutDashboard },
+      { id: 'ingestion', label: '수집 현황', sub: 'HTTP/SMTP/WAF/FW · EPS', icon: UploadCloud },
+      { id: 'analysis', label: '위협 상세 분석', sub: '유형별 탐지 · XAI 근거', icon: ScanSearch },
+      { id: 'xai', label: 'XAI 상세 분석', sub: '기여점수 목록 · 근거 드로어', icon: BrainCircuit },
+      { id: 'reports', label: '리포트', sub: '일/주간 요약 · CSV · PDF', icon: FileText },
+      { id: 'settings', label: '설정 및 관리', sub: '엔진 · 연동 · RBAC · 감사', icon: Settings },
+    ],
+  },
+  {
+    title: '확장 분석 매핑',
+    items: [
+      { id: 'navigator', label: 'ATT&CK 히트맵', sub: 'Navigator 매트릭스', icon: Grid },
+      { id: 'log-collection', label: '로그 수집 설정', sub: '포맷 · 업로드 · 파이프라인', icon: Database },
+      { id: 'log-analysis', label: '로그 분석 & 공격 흐름', sub: '시계열 · 포트 · 킬체인', icon: Activity },
+      { id: 'data-labeling', label: '데이터 라벨링 & 지식 DB', sub: 'Gold · RAG · Sigma/STIX', icon: ShieldAlert },
+      { id: 'detection', label: '킬체인 탐지 관제', sub: 'Sigma · LLM · 오탐억제', icon: Activity },
+      { id: 'threat-model', label: '위협 모델링', sub: 'DevSecOps 게이트', icon: Shield },
+      { id: 'ontology', label: '온톨로지 & STIX', sub: 'CAPEC · CWE · CVE', icon: GitBranch },
+    ],
+  },
 ];
+
+const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+/** 메뉴 → 해시 경로 (지시서의 라우트 명칭을 SPA 해시 라우팅으로 매핑) */
+const SECTION_PATH: Record<ActiveSection, string> = {
+  dashboard: 'dashboard',
+  ingestion: 'ingestion',
+  analysis: 'analysis',
+  xai: 'xai',
+  reports: 'reports',
+  settings: 'settings',
+  navigator: 'attack-heatmap',
+  'log-collection': 'log-config',
+  'log-analysis': 'log-flow',
+  'data-labeling': 'labeling',
+  detection: 'killchain',
+  'threat-model': 'threat-modeling',
+  ontology: 'ontology-stix',
+};
+
+const PATH_SECTION: Record<string, ActiveSection> = Object.fromEntries(
+  Object.entries(SECTION_PATH).map(([section, path]) => [path, section as ActiveSection])
+);
+
+interface ParsedRoute {
+  section: ActiveSection;
+  analysisType: string;
+  detailId: string | null;
+}
+
+function parseHashRoute(): ParsedRoute {
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  const parts = raw.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
+  if (parts[0] === 'detections' && parts[1]) {
+    return { section: 'analysis', analysisType: 'ALL', detailId: parts[1] };
+  }
+  if (parts[0] === 'analysis') {
+    return { section: 'analysis', analysisType: parts[1] ?? 'ALL', detailId: null };
+  }
+  const section = parts[0] ? PATH_SECTION[parts[0]] : undefined;
+  return { section: section ?? 'dashboard', analysisType: 'ALL', detailId: null };
+}
 
 const clampAssetWeight = (weight: number): number =>
   Math.max(1, Math.min(2, Number(weight.toFixed(2))));
@@ -90,8 +183,48 @@ const INITIAL_LABEL_OVERRIDES: Record<string, LabelStatus> = {
 const DEMO_SEED = DEMO_MODE ? getDemoSeedData() : null;
 
 export default function App() {
-  const [activeSection, setActiveSection] = useState<ActiveSection>('navigator');
+  const [activeSection, setActiveSection] = useState<ActiveSection>(() => parseHashRoute().section);
+  const [analysisType, setAnalysisType] = useState<string>(() => parseHashRoute().analysisType);
+  const [detailId, setDetailId] = useState<string | null>(() => parseHashRoute().detailId);
   const [isDark, setIsDark] = useState(false);
+  const [riskConfig, setRiskConfig] = useState<RiskEngineConfig>(DEFAULT_RISK_ENGINE_CONFIG);
+  const [detectionOverrides, setDetectionOverrides] = useState<Record<string, DetectionOverride>>({});
+  const [globalXaiId, setGlobalXaiId] = useState<string | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(MOCK_AUDIT_LOGS);
+  const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>(MOCK_API_KEYS);
+  const [appUsers, setAppUsers] = useState<AppUser[]>(MOCK_USERS);
+  const [notification, setNotification] = useState<NotificationConfig>({
+    email: '', telegramBotToken: '', telegramChatId: '', llmEndpoint: 'http://localhost:1235/v1',
+  });
+  const [assetCriticality, setAssetCriticality] = useState<Record<string, number>>(() =>
+    Object.fromEntries(MOCK_ASSETS.map((a) => [a.assetId, parseAssetCriticality(a.criticalityWeight)]))
+  );
+
+  const notify = (message: string) => setToast({ type: 'success', message });
+  const addAudit = (action: string, target: string, beforeValue: string, afterValue: string) => {
+    setAuditLogs((prev) => [{
+      auditId: `a-${Date.now()}-${prev.length}`,
+      actor: 'admin@certlab.work',
+      action, target, beforeValue, afterValue,
+      createdAt: new Date().toISOString(),
+    }, ...prev]);
+  };
+
+  const navigateTo = (section: ActiveSection, param?: string) => {
+    const path = param ? `${SECTION_PATH[section]}/${encodeURIComponent(param)}` : SECTION_PATH[section];
+    window.location.hash = `/${path}`;
+  };
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const route = parseHashRoute();
+      setActiveSection(route.section);
+      setAnalysisType(route.analysisType);
+      setDetailId(route.detailId);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const [techniques, setTechniques] = useState<AttackTechnique[]>(ATTACK_TECHNIQUES);
   // 프로덕션에서는 테스트 시드 데이터를 절대 노출하지 않는다.
@@ -311,6 +444,51 @@ export default function App() {
     });
   };
 
+  // 신규 6개 메뉴용 플랫폼 이벤트: 실제 업로드 데이터 우선, 없으면 목업 시드(18건)
+  const platformEvents = useMemo(() => {
+    const base = events.length > 0 ? enrichEvents(events, visibleAssets, labelOverrides) : MOCK_EVENTS;
+    return applyOverrides(base, detectionOverrides);
+  }, [events, visibleAssets, labelOverrides, detectionOverrides]);
+
+  const riskCtx = useMemo(
+    () => ({ config: riskConfig, assetCriticality, overrides: detectionOverrides }),
+    [riskConfig, assetCriticality, detectionOverrides]
+  );
+
+  const globalExplanation = useMemo(() => {
+    if (!globalXaiId) return null;
+    const target = platformEvents.find((e) => e.id === globalXaiId);
+    return target
+      ? buildRiskExplanation(target, new Date(), {
+          halfLifeHours: riskConfig.halfLifeHours,
+          baseScores: riskConfig.baseScores,
+          assetClampMin: 0.8,
+          assetClampMax: 1.5,
+          assetCriticality,
+        })
+      : null;
+  }, [globalXaiId, platformEvents, riskConfig, assetCriticality]);
+
+  const handleDetectionOverride = (id: string, patch: DetectionOverride) => {
+    const prev = detectionOverrides[id] ?? {};
+    if (patch.labelStatus && patch.labelStatus !== prev.labelStatus) {
+      addAudit(patch.labelStatus === 'GOLD' ? 'GOLD_LABEL' : 'LABEL_CHANGE', id, prev.labelStatus ?? '미분류', patch.labelStatus);
+    }
+    if (patch.status && patch.status !== prev.status) {
+      addAudit('STATUS_CHANGE', id, prev.status ?? 'OPEN', patch.status);
+    }
+    if (patch.suppressed !== undefined && patch.suppressed !== prev.suppressed) {
+      addAudit('SUPPRESS_TOGGLE', id, String(Boolean(prev.suppressed)), String(patch.suppressed));
+    }
+    setDetectionOverrides((p) => ({ ...p, [id]: { ...p[id], ...patch } }));
+  };
+
+  const handleSaveRiskConfig = (cfg: RiskEngineConfig) => {
+    addAudit('RISK_CONFIG_UPDATE', 'risk-engine', `K=${riskConfig.saturationK},반감기=${riskConfig.halfLifeHours}h`, `K=${cfg.saturationK},반감기=${cfg.halfLifeHours}h`);
+    setRiskConfig(cfg);
+    notify('위험도 엔진 설정을 저장했습니다. 대시보드 점수가 즉시 재계산됩니다.');
+  };
+
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
   return (
@@ -326,29 +504,36 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveSection(item.id)}
-                className={`w-full text-left px-3 py-2.5 rounded-lg flex items-start gap-3 transition-colors ${
-                  isActive
-                    ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Icon className="w-4 h-4 mt-0.5 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold whitespace-nowrap">{item.label}</div>
-                  <div className="text-[11px] opacity-80 truncate">{item.sub}</div>
-                </div>
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto p-3 space-y-4">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title} className="space-y-1">
+              <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {group.title}
+              </div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeSection === item.id && !detailId;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id, item.id === 'analysis' ? analysisType : undefined)}
+                    className={`w-full text-left px-3 py-2.5 rounded-lg flex items-start gap-3 transition-colors ${
+                      isActive
+                        ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold whitespace-nowrap">{item.label}</div>
+                      <div className="text-[11px] opacity-80 truncate">{item.sub}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         {/* Analyzed Assets Summary */}
@@ -397,7 +582,7 @@ export default function App() {
             </span>
             <span className="text-xs text-slate-400 hidden lg:inline">/</span>
             <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
-              {currentNav.label}
+              {detailId ? `탐지 상세 · ${detailId}` : currentNav.label}
             </span>
             <span className="text-xs text-slate-400 hidden sm:inline">·</span>
             <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline truncate">
@@ -443,7 +628,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveSection('threat-model')}
+              onClick={() => navigateTo('threat-model')}
               className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
             >
               새 위협 모델링
@@ -457,7 +642,7 @@ export default function App() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveSection(item.id)}
+              onClick={() => navigateTo(item.id, item.id === 'analysis' ? analysisType : undefined)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
                 activeSection === item.id
                   ? 'bg-blue-600 text-white'
@@ -556,7 +741,71 @@ export default function App() {
           </div>
 
           {/* Active Workspace View */}
-          {activeSection === 'navigator' && (
+          {detailId ? (
+            <DetectionDetailPage
+              event={platformEvents.find((e) => e.id === detailId) ?? null}
+              override={detectionOverrides[detailId] ?? {}}
+              riskCtx={riskCtx}
+              onBack={() => navigateTo(activeSection === 'analysis' ? 'analysis' : 'dashboard', activeSection === 'analysis' ? analysisType : undefined)}
+              onChange={(patch) => handleDetectionOverride(detailId, patch)}
+              notify={notify}
+            />
+          ) : activeSection === 'dashboard' ? (
+            <SecOpsDashboard
+              events={platformEvents}
+              collectors={collectors}
+              riskCtx={riskCtx}
+              riskConfig={riskConfig}
+              onOpenAnalysis={(t) => navigateTo('analysis', t)}
+              onOpenXai={setGlobalXaiId}
+              onOpenDetection={(id) => { window.location.hash = `/detections/${id}`; }}
+            />
+          ) : activeSection === 'ingestion' ? (
+            <IngestionStatusView
+              events={platformEvents}
+              collectors={collectors}
+              onToggleCollector={(id, enabled) => { setCollectors((prev) => prev.map((c) => (c.id === id ? { ...c, enabled } : c))); notify(enabled ? '수집기를 재개했습니다.' : '수집기를 일시정지했습니다.'); }}
+              onNavigateToConfig={() => navigateTo('log-collection')}
+            />
+          ) : activeSection === 'analysis' ? (
+            <ThreatAnalysisView
+              events={platformEvents}
+              attackType={analysisType}
+              riskCtx={riskCtx}
+              riskConfig={riskConfig}
+              onOpenXai={setGlobalXaiId}
+              onOpenDetection={(id) => { window.location.hash = `/detections/${id}`; }}
+            />
+          ) : activeSection === 'xai' ? (
+            <XaiListView
+              events={platformEvents}
+              riskCtx={riskCtx}
+              onOpenXai={setGlobalXaiId}
+              onOpenDetection={(id) => { window.location.hash = `/detections/${id}`; }}
+            />
+          ) : activeSection === 'reports' ? (
+            <ReportsView enriched={platformEvents} rawEvents={events} riskCtx={riskCtx} riskConfig={riskConfig} />
+          ) : activeSection === 'settings' ? (
+            <SettingsView
+              events={platformEvents}
+              riskConfig={riskConfig}
+              onSaveRiskConfig={handleSaveRiskConfig}
+              apiKeys={apiKeys}
+              onAddKey={(key) => { setApiKeys((p) => [key, ...p]); addAudit('API_KEY_ISSUE', key.name, '-', key.maskedKey); }}
+              onRevokeKey={(keyId) => { const k = apiKeys.find((x) => x.keyId === keyId); setApiKeys((p) => p.map((x) => (x.keyId === keyId ? { ...x, status: 'REVOKED' as const } : x))); if (k) addAudit('API_KEY_REVOKE', k.name, k.maskedKey, 'REVOKED'); notify('API 키를 폐기했습니다.'); }}
+              users={appUsers}
+              onInviteUser={(u) => { setAppUsers((p) => [u, ...p]); addAudit('USER_INVITE', u.email, '-', u.role); notify(`${u.email} 님을 초대했습니다.`); }}
+              onRoleChange={(userId, role) => { const u = appUsers.find((x) => x.userId === userId); setAppUsers((p) => p.map((x) => (x.userId === userId ? { ...x, role } : x))); if (u) addAudit('ROLE_CHANGE', u.email, u.role, role); }}
+              onUnlockUser={(userId) => { const u = appUsers.find((x) => x.userId === userId); setAppUsers((p) => p.map((x) => (x.userId === userId ? { ...x, status: 'ACTIVE' as const, failedLogins: 0 } : x))); if (u) addAudit('USER_UNLOCK', u.email, 'LOCKED', 'ACTIVE'); notify('사용자 잠금을 해제했습니다.'); }}
+              notification={notification}
+              onSaveNotification={(cfg) => { setNotification(cfg); addAudit('NOTIFICATION_UPDATE', 'notification', '-', '저장됨(시크릿 마스킹)'); }}
+              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
+              assetCriticality={assetCriticality}
+              onSaveAssetCriticality={(map) => { addAudit('ASSET_CRITICALITY_UPDATE', 'asset_criticality', JSON.stringify(assetCriticality), JSON.stringify(map)); setAssetCriticality(map); notify('자산 중요도를 저장했습니다. Risk Score가 재계산됩니다.'); }}
+              auditLogs={auditLogs}
+              notify={notify}
+            />
+          ) : activeSection === 'navigator' && (
             <AttackNavigator
               techniques={techniques}
               events={events}
@@ -564,8 +813,8 @@ export default function App() {
               threatModel={threatModel}
               onInferMapping={handleInferMapping}
               inferringId={inferringId}
-              onNavigateToLogCollector={() => setActiveSection('log-collection')}
-              onNavigateToKnowledgeDb={() => setActiveSection('data-labeling')}
+              onNavigateToLogCollector={() => navigateTo('log-collection')}
+              onNavigateToKnowledgeDb={() => navigateTo('data-labeling')}
             />
           )}
 
@@ -576,8 +825,8 @@ export default function App() {
               events={events}
               onUpdateCollectors={setCollectors}
               onAddAnalyzedBatch={handleAddAnalyzedBatch}
-              onNavigateToNavigator={() => setActiveSection('navigator')}
-              onNavigateToKillChain={() => setActiveSection('detection')}
+              onNavigateToNavigator={() => navigateTo('navigator')}
+              onNavigateToKillChain={() => navigateTo('detection')}
               onAnalysisStateChange={setIsAnalyzingLogs}
             />
           )}
@@ -588,7 +837,7 @@ export default function App() {
               assets={visibleAssets}
               labelOverrides={labelOverrides}
               onPromoteGold={handlePromoteGold}
-              onNavigateToLabeling={() => setActiveSection('data-labeling')}
+              onNavigateToLabeling={() => navigateTo('data-labeling')}
               onSeedSampleEvents={DEMO_MODE ? handleSeedSampleEvents : undefined}
             />
           )}
@@ -609,7 +858,7 @@ export default function App() {
             <ThreatModelingView
               threatModel={threatModel}
               onModelGenerated={(result) => setThreatModel(result)}
-              onNavigateToNavigator={() => setActiveSection('navigator')}
+              onNavigateToNavigator={() => navigateTo('navigator')}
             />
           )}
 
@@ -619,8 +868,8 @@ export default function App() {
               batches={batches}
               killChains={killChains}
               onAddAnalyzedBatch={handleAddAnalyzedBatch}
-              onNavigateToNavigator={() => setActiveSection('navigator')}
-              onNavigateToLogConfig={() => setActiveSection('log-collection')}
+              onNavigateToNavigator={() => navigateTo('navigator')}
+              onNavigateToLogConfig={() => navigateTo('log-collection')}
             />
           )}
 
@@ -673,6 +922,13 @@ export default function App() {
       <ContactInquiryModal
         open={isContactOpen}
         onClose={() => setIsContactOpen(false)}
+      />
+
+      <XaiEvidenceDrawer
+        open={Boolean(globalXaiId && globalExplanation)}
+        explanation={globalExplanation}
+        onClose={() => setGlobalXaiId(null)}
+        onOpenFullDetail={(id) => { setGlobalXaiId(null); window.location.hash = `/detections/${id}`; }}
       />
     </div>
   );

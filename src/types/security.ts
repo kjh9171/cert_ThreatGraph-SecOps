@@ -318,3 +318,90 @@ export interface ContactInquiryResponse {
   inquiryId?: string;
   error?: string;
 }
+
+// ---------------------------------------------------------------------------
+// SecOps 플랫폼 확장 — Risk Score 엔진 설정 / 상세페이지 / 설정·관리
+// ---------------------------------------------------------------------------
+
+/** 탐지 처리 상태 (미조치 / 분석중 / 차단 완료) */
+export type DetectionStatus = 'OPEN' | 'INVESTIGATING' | 'BLOCKED';
+
+export const DETECTION_STATUS_LABEL: Record<DetectionStatus, string> = {
+  OPEN: '미조치',
+  INVESTIGATING: '분석중',
+  BLOCKED: '차단 완료',
+};
+
+/** 위험도 엔진 전역 설정 (설정 탭에서 저장 → 즉시 재계산) */
+export interface RiskEngineConfig {
+  /** 포화 상수 K (30~500, 기본 120) */
+  saturationK: number;
+  /** 시간 감쇠 반감기(시간, 기본 6) */
+  halfLifeHours: number;
+  /** 공격 유형별 기본 점수 S_attack */
+  baseScores: Record<string, number>;
+}
+
+export const DEFAULT_RISK_ENGINE_CONFIG: RiskEngineConfig = {
+  saturationK: 120,
+  halfLifeHours: 6,
+  baseScores: {
+    FILE_UPLOAD: 25,
+    SQLI: 22,
+    PATH_TRAVERSAL: 20,
+    INSECURE_AUTH: 18,
+    XSS: 16,
+    SMTP_ANOMALY: 14,
+  },
+};
+
+/** 상세페이지에서 변경되는 탐지별 오버라이드 (라벨/상태/억제/체크리스트/메모) */
+export interface DetectionOverride {
+  status?: DetectionStatus;
+  labelStatus?: LabelStatus;
+  suppressed?: boolean;
+  checklist?: Record<string, boolean>;
+  memo?: string;
+}
+
+/** 로그 수집 API 키 — 원문은 발급 시 1회만 노출, 이후 마스킹+해시만 보관 */
+export interface ApiKeyRecord {
+  keyId: string;
+  name: string;
+  maskedKey: string;
+  keyHashPrefix: string;
+  tenantId: string;
+  status: 'ACTIVE' | 'REVOKED';
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export type UserRole = 'ADMIN' | 'ANALYST' | 'VIEWER';
+export type UserStatus = 'ACTIVE' | 'LOCKED';
+
+export interface AppUser {
+  userId: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  failedLogins: number;
+  lastLoginAt: string | null;
+}
+
+export interface AuditLogEntry {
+  auditId: string;
+  actor: string;
+  action: string;
+  target: string;
+  beforeValue: string;
+  afterValue: string;
+  createdAt: string;
+}
+
+export interface NotificationConfig {
+  email: string;
+  telegramBotToken: string;
+  telegramChatId: string;
+  llmEndpoint: string;
+}

@@ -3,7 +3,12 @@
 
 @layer base {
   :root {
-    font-family: "Plus Jakarta Sans", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: "Pretendard", "Plus Jakarta Sans", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 15px;
+  }
+
+  body {
+    font-size: 15px;
   }
 
   code, pre, .font-mono {

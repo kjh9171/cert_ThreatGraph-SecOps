@@ -18,6 +18,17 @@ import {
 
 interface OrgRiskScoreCardProps {
   events: EnrichedSecurityEvent[];
+  /** 설정 탭에서 저장된 포화 상수 K (미지정 시 기본 120) */
+  saturationK?: number;
+  /** 명세 엔진 옵션 (S_attack·반감기·자산 클램프) — 지정 시 배지와 동일 엔진으로 산출 */
+  engine?: {
+    halfLifeHours?: number;
+    baseScores?: Record<string, number>;
+    assetClampMin?: number;
+    assetClampMax?: number;
+    assetCriticality?: Record<string, number>;
+    excludedIds?: ReadonlySet<string>;
+  };
 }
 
 const WINDOWS: Array<{ label: string; hours: number | null }> = [
@@ -31,7 +42,11 @@ function formatWindowLabel(result: OrgRiskScoreResult): string {
   return result.windowHours >= 24 ? `최근 ${result.windowHours / 24}일` : `최근 ${result.windowHours}시간`;
 }
 
-export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({ events }) => {
+export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
+  events,
+  saturationK,
+  engine,
+}) => {
   const [windowHours, setWindowHours] = useState<number | null>(168);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -40,9 +55,15 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({ events }) =>
       computeOrgRiskScore(events, {
         now: new Date(nowMs),
         windowHours,
-        saturationK: DEFAULT_SATURATION_K,
+        saturationK: saturationK ?? DEFAULT_SATURATION_K,
+        halfLifeHours: engine?.halfLifeHours,
+        baseScores: engine?.baseScores,
+        assetClampMin: engine?.assetClampMin,
+        assetClampMax: engine?.assetClampMax,
+        assetCriticality: engine?.assetCriticality,
+        excludedIds: engine?.excludedIds,
       }),
-    [events, windowHours, nowMs]
+    [events, windowHours, nowMs, saturationK, engine]
   );
 
   const levelMeta = RISK_LEVEL_META[result.level];
