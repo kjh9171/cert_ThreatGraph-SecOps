@@ -33,6 +33,7 @@ import { computeIngestionEventScore } from '../src/lib/riskScore.ts';
 import {
   getBetterAuth,
   isLocalDevMode,
+  isProductionAuthLocked,
   parseDevAccountIdentity,
   devUserId,
   localDevPassword,
@@ -671,52 +672,70 @@ export function createApiApp(): Express {
   // [F07] local-dev 모드 인증 라우트(DATABASE_URL 미설정 시): 데모 계정
   // 규약({role}@{tenant}.local + LOCAL_DEV_PASSWORD) 기반 HMAC 서명 쿠키 세션.
   if (!betterAuthInstance) {
-    app.post('/api/auth/sign-in/email', (req, res) => {
-      const email = typeof req.body?.email === 'string' ? req.body.email : '';
-      const password = typeof req.body?.password === 'string' ? req.body.password : '';
-      const identity = parseDevAccountIdentity(email);
-      if (!identity || password !== localDevPassword()) {
-        res.status(401).json({ error: '이메일 또는 비밀번호가 올바르지 않습니다.' });
-        return;
-      }
-      const userId = devUserId(email);
-      const token = signDevSession({ userId, email: email.trim().toLowerCase(), ...identity });
-      res.cookie(SESSION_COOKIE_NAME, token, sessionCookieOptions());
-      // 클라이언트 계약: better-auth의 get-session 응답 형태와 동일한 부분 집합.
-      res.json({
-        user: {
-          id: userId,
-          email: email.trim().toLowerCase(),
-          name: identity.role,
-          role: identity.role,
-          tenantId: identity.tenantId,
-        },
-        session: { id: 'dev-session', expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
+    // [P6] 프로덕션 인증 잠금(fail-closed): 운영(NODE_ENV=production)인데
+    // DATABASE_URL이 없으면 local-dev 기본 비밀번호/시크릿 백도어를 노출하지
+    // 않는다. 모든 /api/auth/*에 503을 반환하고 sign-in 라우트를 마운트하지
+    // 않는다. 보호 API는 verifyDevSession 거부로 이미 401 처리된다.
+    // 해소를 위해 운영 환경에 DATABASE_URL(Neon)과 AUTH_SECRET을 설정할 것.
+    if (isProductionAuthLocked()) {
+      console.error(
+        '[auth] NODE_ENV=production 이면서 DATABASE_URL 미설정 — local-dev 인증 잠금 활성. ' +
+          '모든 인증 요청은 503으로 차단된다. Vercel 환경 변수에 DATABASE_URL(Neon Seoul)과 ' +
+          'AUTH_SECRET(무작위 시크릿)을 설정한 뒤 재배포할 것.'
+      );
+      app.all('/api/auth/*', (_req, res) => {
+        res.status(503).json({
+          error: '인증 설정이 완료되지 않았습니다. 관리자에게 문의하세요.',
+        });
       });
-    });
-
-    app.post('/api/auth/sign-out', (_req, res) => {
-      res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
-      res.json({ success: true });
-    });
-
-    app.get('/api/auth/get-session', async (req, res) => {
-      const session = await resolveRequestSession(req);
-      if (!session) {
-        res.json(null);
-        return;
-      }
-      res.json({
-        user: {
-          id: session.userId,
-          email: session.email,
-          name: session.role,
-          role: session.role,
-          tenantId: session.tenantId,
-        },
-        session: { id: 'dev-session', expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
+    } else {
+      app.post('/api/auth/sign-in/email', (req, res) => {
+        const email = typeof req.body?.email === 'string' ? req.body.email : '';
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
+        const identity = parseDevAccountIdentity(email);
+        if (!identity || password !== localDevPassword()) {
+          res.status(401).json({ error: '이메일 또는 비밀번호가 올바르지 않습니다.' });
+          return;
+        }
+        const userId = devUserId(email);
+        const token = signDevSession({ userId, email: email.trim().toLowerCase(), ...identity });
+        res.cookie(SESSION_COOKIE_NAME, token, sessionCookieOptions());
+        // 클라이언트 계약: better-auth의 get-session 응답 형태와 동일한 부분 집합.
+        res.json({
+          user: {
+            id: userId,
+            email: email.trim().toLowerCase(),
+            name: identity.role,
+            role: identity.role,
+            tenantId: identity.tenantId,
+          },
+          session: { id: 'dev-session', expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
+        });
       });
-    });
+
+      app.post('/api/auth/sign-out', (_req, res) => {
+        res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+        res.json({ success: true });
+      });
+
+      app.get('/api/auth/get-session', async (req, res) => {
+        const session = await resolveRequestSession(req);
+        if (!session) {
+          res.json(null);
+          return;
+        }
+        res.json({
+          user: {
+            id: session.userId,
+            email: session.email,
+            name: session.role,
+            role: session.role,
+            tenantId: session.tenantId,
+          },
+          session: { id: 'dev-session', expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
+        });
+      });
+    }
   }
 
   // [F07] 전역 인증 게이트 — 공개 경로(헬스체크/인증/문의) 외 모든 /api는

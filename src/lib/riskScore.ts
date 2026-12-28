@@ -17,7 +17,9 @@
  *   RiskScore = 100 × (1 - e^(-R_raw × burst / K))   (K 기본 120 → R=120일 때 63.2점)
  *   - burst : 다중 공격 유형(+0.05/유형, 최대 +0.15) + 동일 출발지 IP 5건 이상 집중(+0.15)
  */
-import type { EnrichedSecurityEvent } from '../types/security';
+// [P6] 서버 reachable 파일 — Vercel 서버리스 ESM 해석을 위해 .ts 확장자 명시
+// (riskScore는 server/app.ts가 직접 import하는 값 모듈의 의존 체인에 속한다).
+import type { EnrichedSecurityEvent } from '../types/security.ts';
 
 export const RISK_HALF_LIFE_HOURS = 6;
 export const DECAY_LAMBDA = Math.LN2 / RISK_HALF_LIFE_HOURS;

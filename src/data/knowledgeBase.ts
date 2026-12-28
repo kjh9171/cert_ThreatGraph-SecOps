@@ -1,4 +1,9 @@
-import {
+// [P6] 서버리스(Vercel) ESM 해석 수정 — 이 파일은 server/app.ts → llmValidation.ts
+// 체인으로 서버 번들에 포함된다. Vercel은 TS를 JS로 컴파일하면서 확장자를
+// 재작성하지 않으므로, 서버 reachable 파일의 상대 import는 .ts 확장을 명시해야 한다.
+// (확장자 없는 값 import는 프로덕션에서 ERR_MODULE_NOT_FOUND → API 전체 500 발생)
+// 타입 전용 import는 `import type`으로 선언해 컴파일 시 확실히 제거된다.
+import type {
   AnalyzedEvent,
   AttackTactic,
   AttackTechnique,
@@ -15,8 +20,8 @@ import {
   SigmaRule,
   StixGraphEdge,
   StixGraphNode,
-} from '../types/security';
-import { groupKillChainFlows } from '../lib/killChain';
+} from '../types/security.ts';
+import { groupKillChainFlows } from '../lib/killChain.ts';
 
 export const ATTACK_TACTICS: AttackTactic[] = [
   { id: 'TA0001', shortName: 'initial-access', name: 'Initial Access', nameKo: '초기 침투', order: 1 },

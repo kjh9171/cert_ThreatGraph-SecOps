@@ -111,6 +111,22 @@ export function localDevPassword(): string {
   return process.env.LOCAL_DEV_PASSWORD || LOCAL_DEV_DEFAULT_PASSWORD;
 }
 
+/**
+ * [P6] 프로덕션 인증 잠금(fail-closed) — 운영 환경(NODE_ENV=production)에서
+ * DATABASE_URL(=Neon Postgres)이 미설정이면 local-dev HMAC 세션 경로
+ * (기본 비밀번호 'ThreatGraph!Dev' + 기본 HMAC 시크릿)가 절대 사용되면 안 된다.
+ *
+ * 이 가드 없이는 DATABASE_URL 누락 상태로 운영 배포한 순간 "누구나 기본
+ * 비밀번호로 admin 로그인" 가능한 백도어가 열린다(P5 감사에서 확인된 차단 항목).
+ * 잠금 시 동작:
+ *  - /api/auth/* 라우트는 503 반환 (sign-in 라우트 자체를 마운트하지 않음, app.ts)
+ *  - verifyDevSession은 모든 dev 세션 토큰을 무조건 거부 (심층 방어)
+ *  - 보호 API는 세션 해석 실패 → 401 (기존 requireAuth 경로)
+ */
+export function isProductionAuthLocked(): boolean {
+  return process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL;
+}
+
 interface DevTokenPayload {
   userId: string;
   email: string;
@@ -133,6 +149,9 @@ export function signDevSession(payload: Omit<DevTokenPayload, 'exp'>, maxAgeMs =
 }
 
 export function verifyDevSession(token: string): DevTokenPayload | null {
+  // [P6] 프로덕션 인증 잠금 — 운영에서 DATABASE_URL 없으면 dev 세션 토큰을
+  // 아무리 구조가 올바라도(un서명 가능해도) 무조건 거부한다(심층 방어).
+  if (isProductionAuthLocked()) return null;
   const dot = token.lastIndexOf('.');
   if (dot <= 0) return null;
   const body = token.slice(0, dot);
