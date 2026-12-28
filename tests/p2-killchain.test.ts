@@ -22,6 +22,8 @@ import { computeKillChains } from '../src/data/knowledgeBase.ts';
 import { computeEventRisk, computeIngestionEventScore } from '../src/lib/riskScore.ts';
 import { groupKillChainFlows, stableHashHex, buildKillChainId } from '../src/lib/killChain.ts';
 import type { AnalyzedEvent, EnrichedSecurityEvent } from '../src/types/security.ts';
+// [F07] 인증 게이트 도입에 따라 보호된 API 테스트는 데모 세션 쿠키를 동반해야 한다.
+import { signInDev, authHeaders } from './testAuth.ts';
 
 // LLM 비활성 보장: 분석 경로는 항상 로컬 폴백(시그니처/휴리스틱)이다.
 delete process.env.GEMINI_API_KEY;
@@ -42,9 +44,11 @@ async function startApp(app: Express): Promise<{ origin: string; close: () => Pr
 }
 
 async function postAnalyze(origin: string, body: unknown): Promise<unknown> {
+  // [F07] /api/analyze-logs는 인증 필수 — 테넌트 'test'의 admin 세션으로 호출한다.
+  const cookie = await signInDev(origin, 'admin@test.local');
   const resp = await fetch(`${origin}/api/analyze-logs`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: authHeaders(cookie, { 'content-type': 'application/json' }),
     body: JSON.stringify(body),
   });
   assert.equal(resp.status, 200);
@@ -336,23 +340,47 @@ test('위험 저감: continue 파라미터 경유 localhost SSRF 탐지', async 
   }
 });
 
-test('위험 저감: 비프로덕션에서도 NOTIFY_TELEGRAM_ENABLED 미설정 시 알림 API는 404', async () => {
-  const previousEnv = process.env.NOTIFY_TELEGRAM_ENABLED;
-  delete process.env.NOTIFY_TELEGRAM_ENABLED;
+test('위험 저감: 알림 API는 관리자 인증 없이는 접근 불가(401/403)이고 미설정 시 503이다', async () => {
   const previousNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'test';
+  // Telegram 미설정 상태 보장 — admin 인증 통과 후에도 503이 반환되어야 한다.
+  const previousToken = process.env.TELEGRAM_BOT_TOKEN;
+  const previousChat = process.env.TELEGRAM_CHAT_ID;
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.TELEGRAM_CHAT_ID;
   const { origin, close } = await startApp(createApiApp());
   try {
-    const resp = await fetch(`${origin}/api/notify/telegram`, {
+    // 1) 미인증 → 401 (F07: 인증 전 접근 차단 — 기존 404 allowlist 게이트를 대체)
+    const anonResp = await fetch(`${origin}/api/notify/telegram`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-tenant-id': 'default' },
       body: JSON.stringify({ text: 'allowlist 테스트' }),
     });
-    assert.equal(resp.status, 404, '명시적 활성화 전에는 알림 API가 열리지 않으면 안 된다');
+    assert.equal(anonResp.status, 401, '미인증 사용자는 알림 API에 접근할 수 없어야 한다');
+
+    // 2) analyst 세션 → 403 (F07: role 기반 인가 — admin 전용)
+    const analystCookie = await signInDev(origin, 'analyst@test.local');
+    const analystResp = await fetch(`${origin}/api/notify/telegram`, {
+      method: 'POST',
+      headers: authHeaders(analystCookie, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ text: '권한 없음 테스트' }),
+    });
+    assert.equal(analystResp.status, 403, 'analyst는 알림 API를 호출할 수 없어야 한다');
+
+    // 3) admin 세션 + Telegram 미설정 → 503 (기능은 활성화되되 설정 안내 반환)
+    const adminCookie = await signInDev(origin, 'admin@test.local');
+    const adminResp = await fetch(`${origin}/api/notify/telegram`, {
+      method: 'POST',
+      headers: authHeaders(adminCookie, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ text: 'admin 테스트' }),
+    });
+    assert.equal(adminResp.status, 503, '미설정 환경에서는 503이 반환되어야 한다');
   } finally {
     await close();
-    if (previousEnv === undefined) delete process.env.NOTIFY_TELEGRAM_ENABLED;
-    else process.env.NOTIFY_TELEGRAM_ENABLED = previousEnv;
+    if (previousToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = previousToken;
+    if (previousChat === undefined) delete process.env.TELEGRAM_CHAT_ID;
+    else process.env.TELEGRAM_CHAT_ID = previousChat;
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
   }

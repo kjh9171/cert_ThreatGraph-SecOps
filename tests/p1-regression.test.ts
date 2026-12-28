@@ -21,6 +21,8 @@ import type {
   EnrichedSecurityEvent,
   LabelStatus,
 } from '../src/types/security.ts';
+// [F07] 인증 게이트 도입에 따라 보호된 API 테스트는 데모 세션 쿠키를 동반해야 한다.
+import { signInDev, authHeaders } from './testAuth.ts';
 
 // LLM 비활성 보장: 호스트 셸/CI에 키가 있더라도 분석 경로는 항상 로컬 폴백이다.
 delete process.env.GEMINI_API_KEY;
@@ -61,9 +63,11 @@ async function startApp(app: Express): Promise<{ origin: string; close: () => Pr
 }
 
 async function postAnalyze(origin: string, body: unknown): Promise<{ status: number; data: AnalyzeResponseJson }> {
+  // [F07] /api/analyze-logs는 인증 필수 — 테넌트 'test'의 admin 세션으로 호출한다.
+  const cookie = await signInDev(origin, 'admin@test.local');
   const resp = await fetch(`${origin}/api/analyze-logs`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: authHeaders(cookie, { 'content-type': 'application/json' }),
     body: JSON.stringify(body),
   });
   const data = (await resp.json()) as AnalyzeResponseJson;
@@ -266,7 +270,7 @@ test('F05: 잘못된 JSON 본문은 500이 아니라 400을 반환한다', async
 // F02 — 알림 API 차단(프로덕션 404) 및 전역 API 레이트리밋
 // ---------------------------------------------------------------------------
 
-test('F02: 프로덕션 모드에서 /api/notify/telegram은 404다', async () => {
+test('F02: 프로덕션 모드에서도 /api/notify/telegram은 미인증 시 401이다', async () => {
   const previousEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   const { origin, close } = await startApp(createApiApp());
@@ -276,7 +280,9 @@ test('F02: 프로덕션 모드에서 /api/notify/telegram은 404다', async () =
       headers: { 'content-type': 'application/json', 'x-tenant-id': 'default' },
       body: JSON.stringify({ text: '테스트 알림' }),
     });
-    assert.equal(resp.status, 404, '인증 전까지 프로덕션 알림 API는 접근 불가해야 한다');
+    // [F07] 기존 "프로덕션 404" allowlist 게이트는 관리자 인증 게이트로 대체되었다.
+    // 미인증 접근은 401, admin이 아니면 403이 반환된다(x-tenant-id 헤더는 신뢰하지 않는다).
+    assert.equal(resp.status, 401, '미인증 사용자는 프로덕션 알림 API에 접근할 수 없어야 한다');
   } finally {
     await close();
     if (previousEnv === undefined) delete process.env.NODE_ENV;

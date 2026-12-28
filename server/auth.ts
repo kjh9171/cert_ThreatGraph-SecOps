@@ -1,0 +1,234 @@
+/**
+ * [F07] 인증 서비스 — Better Auth(Neon Postgres) + 로컬 개발 모드 이원화.
+ *
+ * 두 가지 모드를 지원한다:
+ * 1. 'better-auth' 모드: DATABASE_URL(=Neon Seoul Postgres 연결 문자열)이 설정되면
+ *    Better Auth + pg Pool로 동작한다. 이메일/비밀번호 로그인, 세션 쿠키, 스키마
+ *    마이그레이션을 Better Auth에 위임한다.
+ * 2. 'local-dev' 모드: DATABASE_URL이 없으면(로컬 테스트·개발) HMAC 서명 쿠키 기반
+ *    간소화 세션을 사용한다. 데모 계정 규약:
+ *      - 이메일: {role}@{tenantLabel}.local  (role ∈ admin|analyst|viewer)
+ *      - 비밀번호: LOCAL_DEV_PASSWORD 환경변수(기본 'ThreatGraph!Dev')
+ *    예) admin@acme.local → 테넌트 'acme', 역할 'admin'
+ *    이 모드는 로컬 검증(테스트 포함) 전용이며, 운영에서는 DATABASE_URL로
+ *    better-auth 모드를 사용해야 한다.
+ *
+ * 테넌트 ID는 항상 "검증된 인증 정보(세션/유레코드)"에서만 도출한다.
+ * x-tenant-id 헤더는 어떤 경우에도 테넌트 판정의 근거로 사용하지 않는다(F07).
+ */
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { betterAuth, type BetterAuthOptions } from 'better-auth';
+
+/** betterAuth() 팩토리가 반환하는 인스턴스 타입(제네릭 시그니처 의존을 피한다). */
+type BetterAuthInstance = ReturnType<typeof betterAuth>;
+import { Pool } from 'pg';
+
+export type UserRole = 'admin' | 'analyst' | 'viewer';
+export const AUTH_ROLES: readonly UserRole[] = ['admin', 'analyst', 'viewer'] as const;
+
+export interface AuthSession {
+  userId: string;
+  email: string;
+  tenantId: string;
+  role: UserRole;
+}
+
+export const SESSION_COOKIE_NAME = 'tg_session';
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7일
+
+export function isKnownRole(value: unknown): value is UserRole {
+  return value === 'admin' || value === 'analyst' || value === 'viewer';
+}
+
+/**
+ * better-auth 모드 인스턴스. DATABASE_URL이 없으면 null(local-dev 모드).
+ * pg Pool은 Neon의 pooling 연결 문자열(-pooler)과 표준 와이어 프로토콜로 통신한다.
+ */
+let authInstance: BetterAuthInstance | null = null;
+let authInstanceInitFailed = false;
+
+export function getBetterAuth(): BetterAuthInstance | null {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl || authInstanceInitFailed) return null;
+  if (!authInstance) {
+    try {
+      // BetterAuthOptions로 명시 타이핑한다 — betterAuth()의 제네릭 인스턴스 타입과
+      // 정확히 일치시켜 할당 시 불필요한 캐스트를 피한다.
+      const options: BetterAuthOptions = {
+        database: new Pool({ connectionString: databaseUrl }),
+        baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:3000',
+        trustedOrigins: (process.env.BETTER_AUTH_TRUSTED_ORIGINS ?? '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        emailAndPassword: {
+          enabled: true,
+          minPasswordLength: 10,
+          maxPasswordLength: 128,
+        },
+        user: {
+          // [F07] 역할·테넌트는 서버 소유 필드다. 입력(input: false)으로 두어
+          // 클라이언트가 역할/테넌트를 임의 지정하는 권한 상승을 차단한다.
+          additionalFields: {
+            role: { type: 'string', required: false, defaultValue: 'viewer', input: false },
+            tenantId: { type: 'string', required: false, defaultValue: 'default', input: false },
+          },
+        },
+      };
+      authInstance = betterAuth(options);
+    } catch (err) {
+      authInstanceInitFailed = true;
+      console.error('[auth] Better Auth 초기화 실패 — local-dev 모드로 전환:', err);
+      return null;
+    }
+  }
+  return authInstance;
+}
+
+export function isLocalDevMode(): boolean {
+  return getBetterAuth() === null;
+}
+
+// ---------------------------------------------------------------------------
+// local-dev 모드: HMAC 서명 세션 토큰
+// ---------------------------------------------------------------------------
+
+const LOCAL_DEV_DEFAULT_PASSWORD = 'ThreatGraph!Dev';
+
+function devSecret(): string {
+  // 운영(DATABASE_URL=better-auth 모드)에서는 이 경로를 타지 않는다.
+  // local-dev 모드는 로컬 검증 전용이므로 기본 시크릿도 허용하되 경고를 남긴다.
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) {
+    console.warn(
+      '[auth] AUTH_SECRET 미설정 — local-dev 세션은 기본 시크릿으로 서명됩니다. 운영에서는 반드시 설정하세요.'
+    );
+  }
+  return secret || 'threatgraph-local-dev-secret-do-not-use-in-prod';
+}
+
+export function localDevPassword(): string {
+  return process.env.LOCAL_DEV_PASSWORD || LOCAL_DEV_DEFAULT_PASSWORD;
+}
+
+interface DevTokenPayload {
+  userId: string;
+  email: string;
+  tenantId: string;
+  role: UserRole;
+  exp: number; // epoch ms
+}
+
+function base64url(input: string): string {
+  return Buffer.from(input, 'utf-8').toString('base64url');
+}
+
+function hmacSign(data: string): string {
+  return createHmac('sha256', devSecret()).update(data).digest('base64url');
+}
+
+export function signDevSession(payload: Omit<DevTokenPayload, 'exp'>, maxAgeMs = SESSION_MAX_AGE_MS): string {
+  const body = base64url(JSON.stringify({ ...payload, exp: Date.now() + maxAgeMs }));
+  return `${body}.${hmacSign(body)}`;
+}
+
+export function verifyDevSession(token: string): DevTokenPayload | null {
+  const dot = token.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const body = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const expected = hmacSign(body);
+  // 타이밍 공격 완화를 위한 상수 시간 비교
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf-8')) as DevTokenPayload;
+    if (typeof payload.exp !== 'number' || payload.exp < Date.now()) return null;
+    if (!isKnownRole(payload.role) || typeof payload.tenantId !== 'string' || payload.tenantId.length === 0) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * local-dev 데모 계정 규약 파싱: {role}@{tenantLabel}.local
+ * 유효하지 않으면 null. 역할은 이메일 로컬파트, 테넌트는 도메인 첫 라벨에서 도출.
+ */
+export function parseDevAccountIdentity(
+  email: string
+): { role: UserRole; tenantId: string } | null {
+  const match = /^([a-z]+)@([a-z0-9-]+)\.local$/i.exec(email.trim().toLowerCase());
+  if (!match) return null;
+  const role = match[1].toLowerCase();
+  if (!isKnownRole(role)) return null;
+  const tenantLabel = match[2].toLowerCase();
+  if (tenantLabel.length === 0 || tenantLabel.length > 64) return null;
+  return { role, tenantId: tenantLabel };
+}
+
+/** local-dev 사용자 ID — 이메일에서 결정론적으로 도출(재시작 후에도 동일). */
+export function devUserId(email: string): string {
+  return `dev-user-${email.trim().toLowerCase()}`;
+}
+
+// ---------------------------------------------------------------------------
+// 쿠키 파싱/설정 헬퍼 (express.cookie-parser 없이 수동 처리 — 의존성 증가 방지)
+// ---------------------------------------------------------------------------
+
+export function parseCookieHeader(header: string | undefined, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      const value = part.slice(eq + 1).trim();
+      return value.length > 0 ? value : null;
+    }
+  }
+  return null;
+}
+
+export function sessionCookieOptions(maxAgeMs = SESSION_MAX_AGE_MS) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: Math.floor(maxAgeMs / 1000),
+  };
+}
+
+/**
+ * better-auth 모드에서 서버측 세션 검증.
+ * user의 additionalFields(role/tenantId)를 읽되, 값이 없거나 잘못되면
+ * 최소 권한(viewer) + 'default' 테넌트로 강등한다(페일 세이프).
+ */
+export async function resolveBetterAuthSession(
+  headers: NodeJS.Dict<string | string[]>
+): Promise<AuthSession | null> {
+  const auth = getBetterAuth();
+  if (!auth) return null;
+  try {
+    const { fromNodeHeaders } = await import('better-auth/node');
+    const result = await auth.api.getSession({ headers: fromNodeHeaders(headers) });
+    if (!result?.user) return null;
+    const rawRole = (result.user as Record<string, unknown>).role;
+    const rawTenant = (result.user as Record<string, unknown>).tenantId;
+    return {
+      userId: String(result.user.id),
+      email: String(result.user.email ?? ''),
+      tenantId: typeof rawTenant === 'string' && rawTenant.length > 0 && rawTenant.length <= 64 ? rawTenant : 'default',
+      role: isKnownRole(rawRole) ? rawRole : 'viewer',
+    };
+  } catch (err) {
+    console.error('[auth] 세션 검증 오류:', err);
+    return null;
+  }
+}

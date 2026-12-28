@@ -20,7 +20,11 @@ import {
   CheckCircle2,
   AlertTriangle,
   X,
+  LogOut,
+  UserRound,
 } from 'lucide-react';
+import LoginView from './components/LoginView';
+import type { AuthClientSession } from './lib/authClient';
 import {
   ATTACK_TECHNIQUES,
   DEFAULT_LOG_COLLECTORS,
@@ -295,6 +299,124 @@ export default function App() {
   const [isAnalyzingLogs, setIsAnalyzingLogs] = useState(false);
   const [isContactOpen, setIsContactOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+
+  // [F07] 인증 상태 — 세션은 서버 HttpOnly 쿠키로만 관리되고, 프론트는 표시용
+  // 사용자 정보(이메일/역할/테넌트)만 보관한다. DEMO_MODE에서는 게이트를 건너뛴다.
+  const [session, setSession] = useState<AuthClientSession | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(DEMO_MODE);
+  const [isHydrating, setIsHydrating] = useState(!DEMO_MODE);
+  const [authEpoch, setAuthEpoch] = useState(0);
+
+  // [F07+F08] 세션 복원 + 테넌트 스코프 데이터 하이드레이션.
+  // 로그인 후 새로고침하면 서버에 저장된 이벤트/라벨을 다시 불러온다("새로고침
+  // 후 유지" 완료 조건). 실패 시 빈 상태로 진입한다(페일 세이프 — 데이터 없음).
+  useEffect(() => {
+    if (DEMO_MODE) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { fetchSession, loadPersistedEvents, loadPersistedLabels } = await import(
+          './lib/authClient'
+        );
+        const restored = await fetchSession();
+        if (cancelled) return;
+        if (!restored) {
+          setSession(null);
+          setSessionChecked(true);
+          setIsHydrating(false);
+          return;
+        }
+        setSession(restored);
+        try {
+          const [storedEvents, storedLabels] = await Promise.all([
+            loadPersistedEvents(),
+            loadPersistedLabels(),
+          ]);
+          if (cancelled) return;
+          if (storedEvents.length > 0) {
+            const restoredEvents = storedEvents
+              .map((entry) => entry.payload as AnalyzedEvent)
+              .filter(
+                (e) =>
+                  e &&
+                  typeof e === 'object' &&
+                  typeof e.id === 'string' &&
+                  e.id.length > 0
+              );
+            setEvents((prev) => {
+              const known = new Set(prev.map((e) => e.id));
+              return [...restoredEvents.filter((e) => !known.has(e.id)), ...prev];
+            });
+          }
+          const validStatuses = new Set(['GOLD', 'AI_PRELABELED', 'BENIGN', 'PENDING', 'UNKNOWN']);
+          const restoredLabels: Record<string, LabelStatus> = {};
+          for (const [eventId, status] of Object.entries(storedLabels)) {
+            if (validStatuses.has(status)) restoredLabels[eventId] = status as LabelStatus;
+          }
+          setLabelOverrides((prev) => ({ ...restoredLabels, ...prev }));
+        } catch (err) {
+          // 지속성 조회 실패는 로그인 자체를 막지 않는다 — 빈 상태로 진입.
+          console.error('[F08] 테넌트 데이터 복원 실패:', err);
+        }
+        setSessionChecked(true);
+        setIsHydrating(false);
+      } catch (err) {
+        console.error('[F07] 세션 복원 실패:', err);
+        setSession(null);
+        setSessionChecked(true);
+        setIsHydrating(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authEpoch]);
+
+  // [F08] 이벤트 지속성 저장 — 디바운스(1.5s), 최신 1000건만 전송(서버 한도와 동일).
+  useEffect(() => {
+    if (DEMO_MODE || !session || isHydrating) return;
+    const timer = setTimeout(() => {
+      void import('./lib/authClient')
+        .then(({ persistEvents }) =>
+          persistEvents(
+            events.slice(0, 1000).map((e) => ({ id: e.id, payload: e }))
+          )
+        )
+        .catch((err) => console.error('[F08] 이벤트 저장 실패:', err));
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [events, session, isHydrating]);
+
+  // [F08] 라벨 지속성 저장 — 디바운스(1.5s).
+  useEffect(() => {
+    if (DEMO_MODE || !session || isHydrating) return;
+    const timer = setTimeout(() => {
+      void import('./lib/authClient')
+        .then(({ persistLabels }) => persistLabels(labelOverrides))
+        .catch((err) => console.error('[F08] 라벨 저장 실패:', err));
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [labelOverrides, session, isHydrating]);
+
+  /** [F07] 로그아웃 — 서버 세션을 무효화하고 클라이언트 상태를 초기화한다. */
+  const handleSignOut = async () => {
+    try {
+      const { signOut } = await import('./lib/authClient');
+      await signOut();
+    } catch (err) {
+      console.error('[F07] 로그아웃 호출 실패:', err);
+    }
+    setSession(null);
+    setSessionChecked(true);
+    setIsHydrating(false);
+    setEvents([]);
+    setBatches([]);
+    setLabelOverrides({});
+    setThreatModel(null);
+    setDetectionOverrides({});
+    setActiveSection('dashboard');
+    window.history.pushState(null, '', '/');
+  };
 
   const openGuideModal = () => {
     setIsContactOpen(false);
@@ -666,6 +788,31 @@ export default function App() {
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
+  // [F07] 세션 게이트 — DEMO_MODE(로컬 개발)를 제외하면 미인증 사용자에게는
+  // 대시보드 대신 로그인 화면(또는 복원 중 스플래시)만 노출한다.
+  if (!DEMO_MODE && !sessionChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
+        <div className="flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          세션을 확인하는 중...
+        </div>
+      </div>
+    );
+  }
+  if (!DEMO_MODE && !session) {
+    return (
+      <LoginView
+        onSignedIn={() => {
+          // 로그인 성공 → 세션 쿠키가 설정된 상태이므로 복원 로직을 다시 실행한다.
+          setSessionChecked(false);
+          setIsHydrating(true);
+          setAuthEpoch((v) => v + 1);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Sidebar */}
@@ -808,6 +955,28 @@ export default function App() {
             >
               새 위협 모델링
             </button>
+
+            {/* [F07] 로그인 사용자 표시 + 로그아웃 — DEMO_MODE(게이트 미적용)에서만 노출. */}
+            {!DEMO_MODE && session && (
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 max-w-[180px]"
+                  title={`${session.user.email} (테넌트: ${session.user.tenantId ?? 'default'})`}
+                >
+                  <UserRound className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{session.user.email}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  aria-label="로그아웃"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">로그아웃</span>
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
