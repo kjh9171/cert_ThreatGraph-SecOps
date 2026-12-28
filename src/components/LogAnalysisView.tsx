@@ -24,6 +24,13 @@ import { OrgRiskScoreCard } from './OrgRiskScoreCard';
 import { RiskReportView } from './RiskReportView';
 import { XaiEvidenceDrawer } from './XaiEvidenceDrawer';
 
+export interface SpecEngineOption {
+  saturationK?: number;
+  halfLifeHours?: number;
+  baseScores?: Record<string, number>;
+  assetCriticality?: Record<string, number>;
+}
+
 interface LogAnalysisViewProps {
   events: AnalyzedEvent[];
   assets: AssetConfig[];
@@ -32,6 +39,8 @@ interface LogAnalysisViewProps {
   onNavigateToLabeling: () => void;
   /** 데모 모드 전용: 샘플 공격 캠페인(킬체인·집중 공격 포함) 생성. 미지정 시 버튼 미노출 */
   onSeedSampleEvents?: () => void;
+  /** 명세 엔진 설정 — 지정 시 대시보드와 동일한 Risk/XAI 산출 방식 사용 */
+  engine?: SpecEngineOption;
 }
 
 const LABEL_FILTERS: Array<'ALL' | LabelStatus> = [
@@ -86,6 +95,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
   onPromoteGold,
   onNavigateToLabeling,
   onSeedSampleEvents,
+  engine,
 }) => {
   const [labelFilter, setLabelFilter] = useState<'ALL' | LabelStatus>('ALL');
   const [xaiEventId, setXaiEventId] = useState<string | null>(null);
@@ -96,11 +106,22 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
     [events, assets, labelOverrides]
   );
 
+  const specOptions = engine
+    ? {
+        halfLifeHours: engine.halfLifeHours,
+        baseScores: engine.baseScores,
+        assetClampMin: 0.8,
+        assetClampMax: 1.5,
+        assetCriticality: engine.assetCriticality,
+      }
+    : undefined;
+
   const xaiExplanation = useMemo<RiskExplanation | null>(() => {
     if (!xaiEventId) return null;
     const event = enriched.find((item) => item.id === xaiEventId);
-    return event ? buildRiskExplanation(event, new Date()) : null;
-  }, [xaiEventId, enriched]);
+    return event ? buildRiskExplanation(event, new Date(), specOptions) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [xaiEventId, enriched, engine]);
 
   const filtered = useMemo(
     () => (labelFilter === 'ALL' ? enriched : enriched.filter((event) => event.labelStatus === labelFilter)),
@@ -240,7 +261,11 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
         </div>
       </section>
 
-      <OrgRiskScoreCard events={enriched} />
+      <OrgRiskScoreCard
+        events={enriched}
+        saturationK={engine?.saturationK}
+        engine={specOptions}
+      />
 
       <section className="grid grid-cols-2 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
         {[
@@ -530,6 +555,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
         enriched={enriched}
         rawEvents={events}
         onClose={() => setReportOpen(false)}
+        engine={engine}
       />
     </div>
   );

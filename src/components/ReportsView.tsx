@@ -64,7 +64,18 @@ export const ReportsView: React.FC<{
           </Card>
         </>
       )}
-      <RiskReportView open={reportOpen} enriched={enriched} rawEvents={rawEvents} onClose={() => setReportOpen(false)} />
+      <RiskReportView
+        open={reportOpen}
+        enriched={enriched}
+        rawEvents={rawEvents}
+        onClose={() => setReportOpen(false)}
+        engine={{
+          saturationK: riskConfig.saturationK,
+          halfLifeHours: riskConfig.halfLifeHours,
+          baseScores: riskConfig.baseScores,
+          assetCriticality: riskCtx.assetCriticality,
+        }}
+      />
     </div>
   );
 };

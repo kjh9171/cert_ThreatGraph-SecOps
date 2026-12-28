@@ -49,11 +49,20 @@ const LEVEL_PRINT_STYLE: Record<RiskLevel, { text: string; bar: string; badge: s
   },
 };
 
+export interface ReportEngineOption {
+  saturationK?: number;
+  halfLifeHours?: number;
+  baseScores?: Record<string, number>;
+  assetCriticality?: Record<string, number>;
+}
+
 interface RiskReportViewProps {
   open: boolean;
   enriched: EnrichedSecurityEvent[];
   rawEvents: AnalyzedEvent[];
   onClose: () => void;
+  /** 명세 엔진 설정 — 지정 시 리포트 페이지·대시보드와 동일한 산출 */
+  engine?: ReportEngineOption;
 }
 
 export const RiskReportView: React.FC<RiskReportViewProps> = ({
@@ -61,14 +70,29 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
   enriched,
   rawEvents,
   onClose,
+  engine,
 }) => {
   const report = useMemo(() => {
     if (!open) return null;
     const now = new Date();
+    const specOptions = engine
+      ? {
+          halfLifeHours: engine.halfLifeHours,
+          baseScores: engine.baseScores,
+          assetClampMin: 0.8,
+          assetClampMax: 1.5,
+          assetCriticality: engine.assetCriticality,
+        }
+      : undefined;
     const risk = computeOrgRiskScore(enriched, {
       now,
       windowHours: REPORT_WINDOW_HOURS,
-      saturationK: DEFAULT_SATURATION_K,
+      saturationK: engine?.saturationK ?? DEFAULT_SATURATION_K,
+      halfLifeHours: engine?.halfLifeHours,
+      baseScores: engine?.baseScores,
+      assetClampMin: specOptions?.assetClampMin,
+      assetClampMax: specOptions?.assetClampMax,
+      assetCriticality: engine?.assetCriticality,
     });
 
     const inWindow = enriched.filter((event) => {
@@ -86,7 +110,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
     const scored: Array<{ event: EnrichedSecurityEvent; score: number }> = [];
 
     for (const event of inWindow) {
-      const score = computeEventRisk(event, now).eventScore;
+      const score = computeEventRisk(event, now, specOptions).eventScore;
       scored.push({ event, score });
 
       const type = event.attackType || '미분류';
@@ -116,7 +140,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
     const topEvents = scored
       .sort((a, b) => b.score - a.score)
       .slice(0, 5)
-      .map(({ event, score }) => ({ event, score, explanation: buildRiskExplanation(event, now) }));
+      .map(({ event, score }) => ({ event, score, explanation: buildRiskExplanation(event, now, specOptions) }));
 
     return {
       now,
@@ -135,7 +159,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
       topEvents,
       killChains: computeKillChains(rawEvents).slice(0, 3),
     };
-  }, [open, enriched, rawEvents]);
+  }, [open, enriched, rawEvents, engine]);
 
   if (!open || !report) return null;
 

@@ -580,7 +580,6 @@ export default function App() {
     [platformEvents, riskConfig, assetCriticality, activeFilter, detailId, globalXaiId, platformOrg, events, detectionOverrides]
   );
 
-  // 히트맵용 이벤트: 실데이터 우선, 없으면 플랫폼 목업(억제 오버라이드 반영)을 어댑터로 변환
   const navigatorEvents = useMemo<AnalyzedEvent[]>(() => {
     if (events.length > 0) {
       return events.map((e) => {
@@ -616,6 +615,9 @@ export default function App() {
       reasoningKo: e.reasoningKo,
     }));
   }, [events, platformEvents, detectionOverrides]);
+
+  // 킬체인 인시던트도 플랫폼 스토어 기준으로 산출해 목업 폴백에서도 표시
+  const platformKillChains = useMemo(() => computeKillChains(navigatorEvents), [navigatorEvents]);
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
@@ -1023,6 +1025,12 @@ export default function App() {
               onPromoteGold={handlePromoteGold}
               onNavigateToLabeling={() => navigateTo('data-labeling')}
               onSeedSampleEvents={DEMO_MODE ? handleSeedSampleEvents : undefined}
+              engine={{
+                saturationK: riskConfig.saturationK,
+                halfLifeHours: riskConfig.halfLifeHours,
+                baseScores: riskConfig.baseScores,
+                assetCriticality,
+              }}
             />
           )}
 
@@ -1053,7 +1061,7 @@ export default function App() {
             <DetectionKillChainView
               events={navigatorEvents}
               batches={batches}
-              killChains={killChains}
+              killChains={platformKillChains}
               onAddAnalyzedBatch={handleAddAnalyzedBatch}
               onNavigateToNavigator={() => navigateTo('navigator')}
               onNavigateToLogConfig={() => navigateTo('log-collection')}
