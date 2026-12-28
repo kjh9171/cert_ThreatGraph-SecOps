@@ -10,6 +10,7 @@ import type { RiskExplanation } from '../lib/riskExplainer';
 import { familyLabel } from '../lib/riskExplainer';
 import { RISK_LEVEL_META, resolveRiskLevel } from '../lib/riskScore';
 import { formatTimestamp } from '../lib/eventEnrichment';
+import { ATTACK_TACTICS, ATTACK_TECHNIQUES } from '../data/knowledgeBase';
 import { SafePayloadViewer } from './SafePayloadViewer';
 
 interface XaiEvidenceDrawerProps {
@@ -179,6 +180,76 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
               </div>
             )}
           </section>
+
+          {/* ATT&CK 히트맵 맥락 — 이 이벤트의 기법이 히트맵 어디에 위치하는지 */}
+          {(() => {
+            const technique = ATTACK_TECHNIQUES.find((t) => t.id === explanation.attackId);
+            const tactic = ATTACK_TACTICS.find((t) => t.id === technique?.tacticId);
+            const sameTactic = technique ? ATTACK_TECHNIQUES.filter((t) => t.tacticId === technique.tacticId) : [];
+            return (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                    ATT&amp;CK 히트맵 맥락
+                  </h4>
+                  <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                    {tactic?.id ?? '-'} · {tactic?.nameKo ?? ''}
+                  </span>
+                </div>
+                {technique ? (
+                  <>
+                    <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-mono text-sm font-bold text-red-600 dark:text-red-400">{technique.id}</span>
+                        <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">{technique.nameKo}</span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{technique.descriptionKo}</p>
+                      <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px]">
+                        <span className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 dark:border-slate-700 dark:text-slate-300">{explanation.attackId}</span>
+                        <span className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 dark:border-slate-700 dark:text-slate-300">{explanation.capecId || 'CAPEC -'}</span>
+                        <span className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 dark:border-slate-700 dark:text-slate-300">{explanation.cweId || 'CWE -'}</span>
+                        <span className={`rounded border px-1.5 py-0.5 font-semibold ${technique.mappingStatus === 'official' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'}`}>
+                          {technique.mappingStatus === 'official' ? '공식 매핑' : 'AI 추론 매핑'}
+                        </span>
+                      </div>
+                    </div>
+                    {sameTactic.length > 0 && (
+                      <div>
+                        <div className="mb-1 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                          동일 전술({tactic?.nameKo}) 기법 — 현재 이벤트 위치 강조
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {sameTactic.map((t) => {
+                            const isCurrent = t.id === explanation.attackId;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                disabled={!onOpenHeatmap}
+                                onClick={() => onOpenHeatmap?.(t.id)}
+                                className={`rounded border px-1.5 py-1 font-mono text-[10px] font-semibold transition-colors ${
+                                  isCurrent
+                                    ? 'border-red-400 bg-red-50 text-red-700 ring-1 ring-red-300 dark:border-red-700 dark:bg-red-950/50 dark:text-red-300 dark:ring-red-800'
+                                    : 'border-slate-200 text-slate-500 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-blue-800 dark:hover:text-blue-300'
+                                }`}
+                                title={t.nameKo}
+                              >
+                                {t.id}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="rounded-lg border border-slate-200 p-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    카탈로그에 등록되지 않은 기법입니다. ({explanation.attackId} · {explanation.capecId} · {explanation.cweId})
+                  </p>
+                )}
+              </section>
+            );
+          })()}
 
           {/* 점수 분해 */}
           <section className="space-y-1.5">

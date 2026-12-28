@@ -41,12 +41,12 @@ interface Props {
   notifyError?: (msg: string) => void;
 }
 
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'risk', label: '위험도 엔진' },
-  { id: 'integration', label: '연동 & 알림' },
-  { id: 'users', label: '사용자 및 권한' },
-  { id: 'assets', label: '자산 중요도' },
-  { id: 'audit', label: '감사 로그' },
+const TABS: Array<{ id: TabId; label: string; desc: string }> = [
+  { id: 'risk', label: '위험도 엔진', desc: '포화 상수 K·공격 기본점수·반감기를 조정하면 대시보드 Risk Score와 모든 등급이 즉시 재계산됩니다.' },
+  { id: 'integration', label: '연동 & 알림', desc: '수집 API 키 발급/폐기, 로컬 LLM 연결, Telegram·이메일 알림 채널을 관리합니다. 시크릿은 마스킹되어 저장됩니다.' },
+  { id: 'users', label: '사용자 및 권한', desc: '역할(ADMIN/ANALYST/VIEWER)과 계정 잠금을 관리합니다. 모든 변경은 감사 로그에 기록됩니다.' },
+  { id: 'assets', label: '자산 중요도', desc: '자산별 M_asset(0.8~1.5)을 조정하면 해당 자산 이벤트의 기여 점수와 Risk Score가 즉시 재계산됩니다.' },
+  { id: 'audit', label: '감사 로그', desc: '설정 변경·키 발급·라벨링·억제·권한 변경 이력을 최신순으로 조회하고 CSV로 내려받습니다.' },
 ];
 
 function randomHex(len: number): string {
@@ -142,16 +142,42 @@ export const SettingsView: React.FC<Props> = (props) => {
 
   const inputCls = 'rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900';
 
+  const riskDirty =
+    parseSaturationK(draftK) !== props.riskConfig.saturationK ||
+    parseHalfLifeHours(draftHalfLife) !== props.riskConfig.halfLifeHours ||
+    JSON.stringify(draftScores) !== JSON.stringify(props.riskConfig.baseScores);
+
+  const currentOrg = useMemo(
+    () => specOrgRiskScore(props.events, { config: props.riskConfig, assetCriticality: props.assetCriticality, windowHours: 168 }),
+    [props.events, props.riskConfig, props.assetCriticality]
+  );
+
   return (
     <div className="space-y-5 text-[15px]">
-      <div className="flex flex-wrap gap-1" role="tablist">
+      {/* 현재 설정 요약 헤더 */}
+      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+          <span className="font-semibold text-slate-900 dark:text-slate-100">현재 엔진 상태</span>
+          <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">K={props.riskConfig.saturationK.toFixed(1)}</span>
+          <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">반감기 {props.riskConfig.halfLifeHours}h</span>
+          <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${RISK_LEVEL_META[currentOrg.level].badgeClass}`}>
+            Risk {currentOrg.score.toFixed(1)} · {currentOrg.level}
+          </span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">분석 이벤트 {currentOrg.eventCount}건 반영</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">API 키 활성 {props.apiKeys.filter((k) => k.status === 'ACTIVE').length}개 · 사용자 {props.users.length}명</span>
+        </div>
+      </section>
+
+      <div className="flex flex-wrap gap-1" role="tablist" aria-label="설정 탭">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
-            className={`rounded-lg px-3.5 py-2 text-sm font-semibold ${tab === t.id ? 'bg-blue-600 text-white' : 'border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}`}>
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold ${tab === t.id ? 'bg-blue-600 text-white' : 'border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}`}>
             {t.label}
+            {t.id === 'risk' && riskDirty && <span className="h-2 w-2 rounded-full bg-red-500" title="저장되지 않은 변경" />}
           </button>
         ))}
       </div>
+      <p className="-mt-3 text-xs text-slate-500 dark:text-slate-400">{TABS.find((t) => t.id === tab)?.desc}</p>
 
       {tab === 'risk' && (
         <Card title="위험도 엔진 설정" desc="저장 즉시 대시보드 Risk Score에 반영됩니다.">
@@ -190,9 +216,14 @@ export const SettingsView: React.FC<Props> = (props) => {
               </div>
             </div>
 
-            <div className="flex gap-2">
-              <button type="button" onClick={resetRisk} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"><RotateCcw className="h-4 w-4" /> 기본값 복원</button>
-              <button type="button" onClick={saveRisk} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-blue-700"><Save className="h-4 w-4" /> 설정 저장</button>
+            <div className="sticky bottom-0 -mx-4 flex items-center gap-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {riskDirty ? '저장되지 않은 변경이 있습니다.' : '현재 설정이 저장된 상태입니다.'}
+              </span>
+              <span className="ml-auto flex gap-2">
+                <button type="button" onClick={resetRisk} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"><RotateCcw className="h-4 w-4" /> 기본값 복원</button>
+                <button type="button" onClick={saveRisk} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-blue-700"><Save className="h-4 w-4" /> 설정 저장</button>
+              </span>
             </div>
           </div>
         </Card>

@@ -820,6 +820,35 @@ export default function App() {
             </button>
           )}
 
+          {/* 확장 분석 메뉴 맥락 배너: 딥링크 필터가 살아 있으면 수집·분석 맥락을 유지해 표시 */}
+          {!detailId &&
+            ['navigator', 'log-collection', 'log-analysis', 'data-labeling', 'detection', 'threat-model', 'ontology'].includes(activeSection) &&
+            (activeFilter.techniqueId || activeFilter.cweId || activeFilter.capecId || activeFilter.srcIp) && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+                <span className="font-semibold">연동 맥락:</span>
+                {activeFilter.techniqueId && <span className="rounded bg-blue-600 px-2 py-0.5 font-mono text-xs text-white">{activeFilter.techniqueId}</span>}
+                {activeFilter.cweId && <span className="rounded bg-blue-600 px-2 py-0.5 font-mono text-xs text-white">{activeFilter.cweId}</span>}
+                {activeFilter.capecId && <span className="rounded bg-blue-600 px-2 py-0.5 font-mono text-xs text-white">{activeFilter.capecId}</span>}
+                {activeFilter.srcIp && <span className="rounded bg-slate-700 px-2 py-0.5 font-mono text-xs text-white">src={activeFilter.srcIp}</span>}
+                <span className="text-xs">
+                  수집·분석 이벤트 {platformEvents.filter((e) =>
+                    (!activeFilter.techniqueId || e.attackId === activeFilter.techniqueId) &&
+                    (!activeFilter.cweId || e.cweId === activeFilter.cweId) &&
+                    (!activeFilter.capecId || e.capecId === activeFilter.capecId) &&
+                    (!activeFilter.srcIp || e.srcIp === activeFilter.srcIp)
+                  ).length}건이 이 맥락과 연관됩니다.
+                </span>
+                <span className="ml-auto flex gap-1.5">
+                  <button type="button" onClick={() => navigateWithFilter('analysis', activeFilter)} className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700">
+                    위협 분석에서 보기
+                  </button>
+                  <button type="button" onClick={() => setActiveFilter({})} className="rounded-lg border border-blue-300 px-2.5 py-1 text-xs font-semibold hover:bg-blue-100 dark:border-blue-800 dark:hover:bg-blue-950/60">
+                    맥락 초기화
+                  </button>
+                </span>
+              </div>
+            )}
+
           {/* Top 4-Column KPI Strip (single elevation, hairline grid, tabular numerals) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
             <div className="p-4 space-y-1">
@@ -909,6 +938,15 @@ export default function App() {
               collectors={collectors}
               onToggleCollector={(id, enabled) => { setCollectors((prev) => prev.map((c) => (c.id === id ? { ...c, enabled } : c))); notify(enabled ? '수집기를 재개했습니다.' : '수집기를 일시정지했습니다.'); }}
               onNavigateToConfig={() => navigateTo('log-collection')}
+              notify={notify}
+              onUpdateCollectorConfig={(cfg) => {
+                const prev = collectors.find((c) => c.id === cfg.id);
+                setCollectors((p) => {
+                  const exists = p.some((c) => c.id === cfg.id);
+                  return exists ? p.map((c) => (c.id === cfg.id ? cfg : c)) : [...p, cfg];
+                });
+                addAudit('INGESTION_PARSE_CONFIG', cfg.name, prev ? `${prev.fileFormat}` : '-', `${cfg.fileFormat} · ${cfg.parserPattern ?? ''}`);
+              }}
             />
           ) : activeSection === 'analysis' ? (
             <ThreatAnalysisView
@@ -979,8 +1017,8 @@ export default function App() {
 
           {activeSection === 'log-analysis' && (
             <LogAnalysisView
-              events={events}
-              assets={visibleAssets}
+              events={navigatorEvents}
+              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
               labelOverrides={labelOverrides}
               onPromoteGold={handlePromoteGold}
               onNavigateToLabeling={() => navigateTo('data-labeling')}
@@ -990,8 +1028,8 @@ export default function App() {
 
           {activeSection === 'data-labeling' && (
             <DataLabelingKBView
-              events={events}
-              assets={visibleAssets}
+              events={navigatorEvents}
+              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
               labelOverrides={labelOverrides}
               kbRecords={kbRecords}
               onUpdateAssetWeight={handleUpdateAssetWeight}

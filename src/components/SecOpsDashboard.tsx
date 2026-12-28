@@ -5,6 +5,7 @@ import { specOrgRiskScore, specEventRisk, excludedIdsOf, type RiskEngineContext 
 import { RISK_LEVEL_META } from '../lib/riskScore';
 import { OrgRiskScoreCard } from './OrgRiskScoreCard';
 import { RiskScoreBreakdownDrawer } from './RiskScoreBreakdownDrawer';
+import { SankeyFlowDiagram } from './SankeyFlowDiagram';
 import { Card, EmptyState, HBar, HourlyBars, Skeleton, hourlyBuckets } from './SecOpsShared';
 
 interface Props {
@@ -126,6 +127,19 @@ export const SecOpsDashboard: React.FC<Props> = ({
     return top;
   }, [events]);
 
+  // Sankey 다이어그램용 전체 흐름(상위 절단 전)
+  const diagramFlows = useMemo(() => {
+    const agg = new Map<string, { src: string; type: string; asset: string; count: number; repId: string }>();
+    for (const e of events) {
+      if (e.labelStatus === 'BENIGN') continue;
+      const key = `${e.srcIp}|${e.attackType}|${e.dstAsset.assetId}`;
+      const cur = agg.get(key) ?? { src: e.srcIp, type: e.attackType, asset: e.dstAsset.name, count: 0, repId: e.id };
+      cur.count++;
+      agg.set(key, cur);
+    }
+    return Array.from(agg.values());
+  }, [events]);
+
   const httpCount = events.filter((e) => e.sourceType === 'WAF' || e.sourceType === 'Nginx').length;
   const smtpCount = events.filter((e) => /smtp/i.test(e.sourceType) || /smtp/i.test(e.attackType)).length;
   const maxTypeScore = Math.max(1, ...topTypes.map((t) => t.score));
@@ -214,7 +228,10 @@ export const SecOpsDashboard: React.FC<Props> = ({
             </Card>
           </div>
 
-          <Card title="공격 경로 (Sankey 요약)" desc="출발지 IP → 공격 유형 → 대상 자산 흐름 (행 클릭 시 상세)">
+          <Card title="공격 경로 (Sankey 요약)" desc="출발지 IP → 공격 유형 → 대상 자산 흐름 (링크 두께=건수, 클릭 시 상세)">
+            <div className="mb-4">
+              <SankeyFlowDiagram flows={diagramFlows} onOpenDetection={onOpenDetection} />
+            </div>
             <div className="space-y-2">
               {flows.map((f) => f.repId ? (
                 <button key={`${f.src}-${f.type}-${f.asset}`} type="button" onClick={() => onOpenDetection(f.repId)}

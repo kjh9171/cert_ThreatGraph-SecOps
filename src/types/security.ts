@@ -123,6 +123,8 @@ export interface LogCollectorConfig {
   lastCollectedCount?: number;
   samplePayload: string;
   parserNoteKo: string;
+  /** Grok/Regex 파싱 패턴 (수집 현황에서 수정 가능) */
+  parserPattern?: string;
 }
 
 export interface AnalyzedEvent {

@@ -99,7 +99,7 @@ export const DetectionDetailPage: React.FC<Props> = ({ event, override, riskCtx,
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline dark:text-blue-400"><ArrowLeft className="h-4 w-4" /> 목록으로</button>
 
       {/* 요약 바 */}
-      <Card title={`${event.id} · ${event.attackType}`} desc={`${event.srcIp} → ${event.dstAsset.name}:${event.dstPort} · ${formatTimestamp(event.timestamp)}`}>
+      <Card title={`STEP 1 · 판정 확인 — ${event.id} · ${event.attackType}`} desc={`${event.srcIp} → ${event.dstAsset.name}:${event.dstPort} · ${formatTimestamp(event.timestamp)} · 상태/라벨/억제는 전 화면에 즉시 전파됩니다.`}>
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded bg-slate-900 px-2 py-1 font-mono text-xs font-semibold text-white dark:bg-slate-100 dark:text-slate-900">
             기여 {spec.eventScore.toFixed(1)}점
@@ -130,7 +130,7 @@ export const DetectionDetailPage: React.FC<Props> = ({ event, override, riskCtx,
       </Card>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card title="자연어 판정 근거">
+        <Card title="STEP 2 · 판정 근거">
           <p className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-sm leading-relaxed text-slate-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-slate-200">{explanation.summaryText}</p>
           <p className="mt-2 rounded-lg border border-slate-200 p-3 text-sm leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300">
             로컬 LLM 2차 검증: {event.attackId}/{event.capecId} 매핑 및 페이로드 키워드 {explanation.highlights.length}건을 대조한 결과,
@@ -203,7 +203,7 @@ export const DetectionDetailPage: React.FC<Props> = ({ event, override, riskCtx,
         )}
       </Card>
 
-      <Card title="권고 조치 체크리스트">
+      <Card title="STEP 3 · 조치 및 확인">
         <ul className="space-y-2">
           {explanation.recommendedActions.map((action) => (
             <li key={action}>
