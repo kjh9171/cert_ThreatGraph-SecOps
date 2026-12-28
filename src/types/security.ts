@@ -255,7 +255,11 @@ export interface ParsedStixSummary {
 // 지식 DB / 데이터 라벨링 확장 타입
 // ---------------------------------------------------------------------------
 
-export type LabelStatus = 'GOLD' | 'AI_PRELABELED' | 'BENIGN' | 'PENDING';
+/**
+ * [F04] 분석 근거가 없는 이벤트의 검토 상태.
+ * UNKNOWN은 위험도 점수·킬체인 형성에서 제외되지만 검토 목록에는 노출된다.
+ */
+export type LabelStatus = 'GOLD' | 'AI_PRELABELED' | 'BENIGN' | 'PENDING' | 'UNKNOWN';
 
 export interface AssetConfig {
   assetId: string;
@@ -342,6 +346,12 @@ export interface RiskEngineConfig {
   halfLifeHours: number;
   /** 공격 유형별 기본 점수 S_attack */
   baseScores: Record<string, number>;
+  /**
+   * [F06] 킬체인 상관분석 시간 창(분, 기본 30).
+   * 같은 (테넌트+공격자 IP+대상 자산) 이벤트 중 인접 간격이 이 값을 초과하면
+   * 새로운 공격 흐름으로 분리하여 각각 고유한 killChainId를 부여한다.
+   */
+  killChainWindowMinutes: number;
 }
 
 export const DEFAULT_RISK_ENGINE_CONFIG: RiskEngineConfig = {
@@ -355,6 +365,7 @@ export const DEFAULT_RISK_ENGINE_CONFIG: RiskEngineConfig = {
     XSS: 16,
     SMTP_ANOMALY: 14,
   },
+  killChainWindowMinutes: 30,
 };
 
 /** 상세페이지에서 변경되는 탐지별 오버라이드 (라벨/상태/억제/체크리스트/메모) */

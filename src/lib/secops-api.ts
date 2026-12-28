@@ -7,7 +7,9 @@
  * 모든 조회는 `tenantId` 스코프로 강제해 멀티테넌시(IDOR)를 차단한다.
  */
 import type { EnrichedSecurityEvent } from '../types/security';
-import { MOCK_EVENTS, MOCK_TENANT_ID } from './mock-data';
+// [F01 수정] 서비스 레이어에서 목업 이벤트(MOCK_EVENTS)를 더 이상 re-export하지 않는다.
+// 프로덕션 번들이 목업 데이터에 의존하는 경로를 차단한다.
+import { MOCK_TENANT_ID } from './mock-data';
 import { extractStatusCode } from './riskScore';
 import { parseStatusCode, sanitizeSearchText } from './validation';
 
@@ -59,7 +61,7 @@ export function statusCodeOf(event: EnrichedSecurityEvent): number | null {
   return extractStatusCode(event.rawLogMasked);
 }
 
-export { MOCK_EVENTS, parseStatusCode };
+export { parseStatusCode };
 
 /** CSV 다운로드 공용 헬퍼 (값은 React 텍스트로만 처리, 이스케이프 적용) */
 export function downloadCsv(filename: string, rows: string[][]): void {

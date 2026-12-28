@@ -116,6 +116,10 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
     activeCount: number;
     suppressedCount: number;
     usedFallback?: boolean;
+    /** [F05] 분석 한도(25줄)를 초과해 제외된 원본 줄 수 */
+    excludedLineCount?: number;
+    /** [F05] 서버가 반환한 제외 줄 수 안내 문구 */
+    lineLimitNotice?: string;
   } | null>(null);
 
   const payloadFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -297,6 +301,8 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
         activeCount: batchSummary.activeCount,
         suppressedCount: batchSummary.suppressedCount,
         usedFallback: Boolean(data.usedFallback),
+        excludedLineCount: typeof data.excludedLineCount === 'number' ? data.excludedLineCount : undefined,
+        lineLimitNotice: typeof data.lineLimitNotice === 'string' ? data.lineLimitNotice : undefined,
       });
     } catch (err) {
       setError((err as Error).message);
@@ -340,6 +346,8 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
         activeCount: batchSummary.activeCount,
         suppressedCount: batchSummary.suppressedCount,
         usedFallback: Boolean(data.usedFallback),
+        excludedLineCount: typeof data.excludedLineCount === 'number' ? data.excludedLineCount : undefined,
+        lineLimitNotice: typeof data.lineLimitNotice === 'string' ? data.lineLimitNotice : undefined,
       });
     } catch (err) {
       setError((err as Error).message);
@@ -503,6 +511,19 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
                 <span>히트맵 확인</span>
                 <ArrowRight className="w-3 h-3" />
               </button>
+            </div>
+          )}
+
+          {/* [F05 수정] 분석 한도를 초과해 줄이 제외된 경우 제외 줄 수를
+              사용자에게 안내하는 배너를 표시한다. 기존 구현은 slice(0, 25)로
+              조용히 잘라내어 사용자가 데이터 손실을 알 수 없었다. */}
+          {lastRunSummary && (lastRunSummary.excludedLineCount ?? 0) > 0 && (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                {lastRunSummary.lineLimitNotice ??
+                  `분석 한도를 초과하여 ${lastRunSummary.excludedLineCount}줄이 제외되었습니다. 로그를 나누어 다시 업로드하세요.`}
+              </span>
             </div>
           )}
         </div>

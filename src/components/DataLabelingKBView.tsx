@@ -64,7 +64,14 @@ export const DataLabelingKBView: React.FC<DataLabelingKBViewProps> = ({
   const queue = useMemo(
     () =>
       enriched
-        .filter((event) => event.labelStatus === 'PENDING' || event.labelStatus === 'AI_PRELABELED')
+        // [F04] UNKNOWN(근거 없음) 이벤트도 검토 큐에 노출한다.
+        // 위험도 점수·킬체인에서는 제외되지만 분석가 라벨링 대상에는 포함되어야 한다.
+        .filter(
+          (event) =>
+            event.labelStatus === 'PENDING' ||
+            event.labelStatus === 'AI_PRELABELED' ||
+            event.labelStatus === 'UNKNOWN'
+        )
         .slice(0, 8),
     [enriched]
   );

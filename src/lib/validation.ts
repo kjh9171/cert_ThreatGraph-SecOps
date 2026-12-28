@@ -22,6 +22,16 @@ export function parseHalfLifeHours(value: unknown, fallback = 6): number {
   return Math.round(clamp(n, 0.5, 72) * 10) / 10;
 }
 
+/**
+ * [F06] 킬체인 상관분석 시간 창(분). 1~240분으로 클램핑 —
+ * 0/음수/비유한값은 기본 30분으로 대체한다.
+ */
+export function parseKillChainWindowMinutes(value: unknown, fallback = 30): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.round(clamp(n, 1, 240));
+}
+
 /** 자산 중요도는 명세상 0.8 ~ 1.5 구간으로 클램핑 */
 export function parseAssetCriticality(value: unknown, fallback = 1): number {
   const n = Number(value);

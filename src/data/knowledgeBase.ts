@@ -16,6 +16,7 @@ import {
   StixGraphEdge,
   StixGraphNode,
 } from '../types/security';
+import { groupKillChainFlows } from '../lib/killChain';
 
 export const ATTACK_TACTICS: AttackTactic[] = [
   { id: 'TA0001', shortName: 'initial-access', name: 'Initial Access', nameKo: '초기 침투', order: 1 },
@@ -1634,64 +1635,83 @@ export function getDemoSeedData(): {
   };
 }
 
-export function computeKillChains(events: AnalyzedEvent[]): KillChainIncident[] {
-  const activeEvents = events.filter((e) => !e.suppressedAsNoise);
-  const byIp = new Map<string, AnalyzedEvent[]>();
+export interface ComputeKillChainsOptions {
+  /** 테넌트 스코프 — 킬체인 묶음 키의 일부(테넌트 + 공격자 IP + 대상 자산). */
+  tenantId?: string;
+  /** 킬체인 시간 창(분). 기본 30분 — 초과 시 새 흐름으로 분리된다. */
+  windowMinutes?: number;
+}
 
-  for (const evt of activeEvents) {
-    if (!evt.sourceIp || !evt.tacticId) continue;
-    const key = evt.sourceIp;
-    const list = byIp.get(key) ?? [];
-    list.push(evt);
-    byIp.set(key, list);
-  }
+/**
+ * [F06 재작성] 결정론적 킬체인 상관분석.
+ *
+ * 기존 구현의 결함:
+ * - 소스 IP만으로 묶어 다른 자산을 노린 공격까지 하나의 체인으로 연결했다.
+ * - 시간 창이 없어 며칠 전 이벤트와 현재 이벤트가 함께 묶였다.
+ * - ID에 배열 순번(idx)과 랜덤성(서버의 randomUUID)이 스며들어
+ *   재분석·입력 순서 셔플 시 ID가 달라졌다.
+ *
+ * 이제 `src/lib/killChain.ts`의 공용 엔진을 사용한다:
+ * 묶음 키(테넌트+IP+자산) → 시간 창(기본 30분) 분할 → 내용 기반 결정론적 ID.
+ * 전술 2개 이상인 흐름만 킬체인 인시던트로 승격한다.
+ */
+export function computeKillChains(
+  events: AnalyzedEvent[],
+  options: ComputeKillChainsOptions = {}
+): KillChainIncident[] {
+  const flows = groupKillChainFlows(events, {
+    tenantId: options.tenantId,
+    windowMinutes: options.windowMinutes,
+  });
 
   const incidents: KillChainIncident[] = [];
-  let idx = 1;
+  for (const flow of flows) {
+    // 킬체인 성립 조건: 서로 다른 전술 2단계 이상 (단일 전술 반복은 스캔/노이즈)
+    if (flow.uniqueTacticCount < 2) continue;
 
-  for (const [ip, evts] of byIp.entries()) {
-    const uniqueTactics = new Set(evts.map((e) => e.tacticId));
-    if (uniqueTactics.size >= 2) {
-      const sorted = [...evts].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-      const tacticOrderMap = new Map(ATTACK_TACTICS.map((t) => [t.id, t]));
-      const stages = sorted.map((e) => ({
-        tacticId: e.tacticId,
-        tacticNameKo: tacticOrderMap.get(e.tacticId)?.nameKo ?? e.tacticId,
-        attackId: e.attackId,
-        capecId: e.capecId,
-        eventId: e.id,
-        timestamp: e.timestamp,
-      }));
-      const avgScore = sorted.reduce((acc, s) => acc + s.assetRiskScore, 0) / sorted.length;
-      const chainBonus = Math.min(uniqueTactics.size * 8, 35);
-      const compositeScore = Math.min(100, Math.round(avgScore * 5.2 + chainBonus));
-      const lastEvent = sorted[sorted.length - 1];
-      const lastAsset = lastEvent.assetId;
-      const lastAssetName = lastEvent.targetAssetName || lastEvent.dstIp || lastAsset;
+    const sorted = flow.events;
+    const tacticOrderMap = new Map(ATTACK_TACTICS.map((t) => [t.id, t]));
+    const stages = sorted.map((e) => ({
+      tacticId: e.tacticId,
+      tacticNameKo: tacticOrderMap.get(e.tacticId)?.nameKo ?? e.tacticId,
+      attackId: e.attackId,
+      capecId: e.capecId,
+      eventId: e.id,
+      timestamp: e.timestamp,
+    }));
 
-      const ipKey = ip.replace(/[^0-9A-Za-z]+/g, '-');
-      incidents.push({
-        id: sorted[0].killChainId
-          ? `${sorted[0].killChainId}-${ipKey}`
-          : `KC-2026-${String(40 + idx).padStart(3, '0')}-${ipKey}`,
-        titleKo:
-          uniqueTactics.size >= 4
-            ? `다단계 클라우드 침투 킬체인 (${uniqueTactics.size}개 전술 연쇄 탐지)`
-            : `연쇄 공격 체인 감지 (${uniqueTactics.size}단계 전술 연계)`,
-        assetId: lastAsset,
-        assetName: lastAssetName,
-        sourceIp: ip,
-        stages,
-        compositeScore,
-        severity: compositeScore >= 85 ? 'critical' : compositeScore >= 65 ? 'high' : 'medium',
-        status: compositeScore >= 85 ? 'Active' : 'Investigating',
-        recommendedActionKo: `즉시 공격 IP(${ip}) Egress/Ingress 차단, 관련 자격 증명 회전 및 영향 자산(${lastAssetName}) 격리 검토가 필요합니다.`,
-      });
-      idx++;
-    }
+    // 종합 점수: 흐름 이벤트의 기여 점수(단일 엔진 산출 assetRiskScore) 평균에
+    // 전술 연쇄 보너스를 합산한다. 입력은 정렬된 이벤트 집합이므로 순서 무관하다.
+    const avgScore = sorted.reduce((acc, s) => acc + s.assetRiskScore, 0) / sorted.length;
+    const chainBonus = Math.min(flow.uniqueTacticCount * 8, 35);
+    const compositeScore = Math.min(100, Math.round(avgScore * 5.2 + chainBonus));
+
+    const lastEvent = sorted[sorted.length - 1];
+    const lastAsset = lastEvent.assetId;
+    const lastAssetName = lastEvent.targetAssetName || lastEvent.dstIp || lastAsset;
+
+    incidents.push({
+      // [F06] ID는 흐름 내용(테넌트|IP|자산|시각 범위|전술)의 해시 — 결정론적
+      id: flow.killChainId,
+      titleKo:
+        flow.uniqueTacticCount >= 4
+          ? `다단계 클라우드 침투 킬체인 (${flow.uniqueTacticCount}개 전술 연쇄 탐지)`
+          : `연쇄 공격 체인 감지 (${flow.uniqueTacticCount}단계 전술 연계)`,
+      assetId: lastAsset,
+      assetName: lastAssetName,
+      sourceIp: flow.key.sourceIp,
+      stages,
+      compositeScore,
+      severity: compositeScore >= 85 ? 'critical' : compositeScore >= 65 ? 'high' : 'medium',
+      status: compositeScore >= 85 ? 'Active' : 'Investigating',
+      recommendedActionKo: `즉시 공격 IP(${flow.key.sourceIp}) Egress/Ingress 차단, 관련 자격 증명 회전 및 영향 자산(${lastAssetName}) 격리 검토가 필요합니다.`,
+    });
   }
 
-  return incidents.sort((a, b) => b.compositeScore - a.compositeScore);
+  // 점수 내림차순, 동점이면 ID 오름차순 — 렌더링 순서도 결정론적으로 고정한다.
+  return incidents.sort(
+    (a, b) => b.compositeScore - a.compositeScore || a.id.localeCompare(b.id)
+  );
 }
 
 export function generateSampleStixBundle() {

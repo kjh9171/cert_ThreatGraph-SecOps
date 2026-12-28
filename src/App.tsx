@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -46,30 +46,57 @@ import type {
   UserRole,
 } from './types/security';
 import { DEFAULT_RISK_ENGINE_CONFIG } from './types/security';
-import { AttackNavigator } from './components/AttackNavigator';
-import { OntologyExplorer } from './components/OntologyExplorer';
-import { ThreatModelingView } from './components/ThreatModelingView';
-import { DetectionKillChainView } from './components/DetectionKillChainView';
-import { LogCollectionView } from './components/LogCollectionView';
-import { LogAnalysisView } from './components/LogAnalysisView';
-import { DataLabelingKBView } from './components/DataLabelingKBView';
+// [P4/F10 선행 완화] 무거운 화면 뷰들을 라우트(섹션) 단위로 코드 스플리팅한다.
+// Vite가 뷰별 별도 청크로 분리해 초기 번들이 500KB 경고를 넘지 않도록 한다.
+// (기본으로 로드되는 대시보드·상세 페이지·드로어만 정적 임포트 유지)
+const AttackNavigator = lazy(() =>
+  import('./components/AttackNavigator').then((m) => ({ default: m.AttackNavigator }))
+);
+const OntologyExplorer = lazy(() =>
+  import('./components/OntologyExplorer').then((m) => ({ default: m.OntologyExplorer }))
+);
+const ThreatModelingView = lazy(() =>
+  import('./components/ThreatModelingView').then((m) => ({ default: m.ThreatModelingView }))
+);
+const DetectionKillChainView = lazy(() =>
+  import('./components/DetectionKillChainView').then((m) => ({ default: m.DetectionKillChainView }))
+);
+const LogCollectionView = lazy(() =>
+  import('./components/LogCollectionView').then((m) => ({ default: m.LogCollectionView }))
+);
+const LogAnalysisView = lazy(() =>
+  import('./components/LogAnalysisView').then((m) => ({ default: m.LogAnalysisView }))
+);
+const DataLabelingKBView = lazy(() =>
+  import('./components/DataLabelingKBView').then((m) => ({ default: m.DataLabelingKBView }))
+);
 import { ContactInquiryModal } from './components/ContactInquiryModal';
 import { ServiceGuideModal } from './components/ServiceGuideModal';
 import { maskSensitive, sha256Hex } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
 import { SecOpsDashboard } from './components/SecOpsDashboard';
-import { IngestionStatusView } from './components/IngestionStatusView';
-import { ThreatAnalysisView } from './components/ThreatAnalysisView';
-import { XaiListView } from './components/XaiListView';
-import { ReportsView } from './components/ReportsView';
-import { SettingsView } from './components/SettingsView';
+const IngestionStatusView = lazy(() =>
+  import('./components/IngestionStatusView').then((m) => ({ default: m.IngestionStatusView }))
+);
+const ThreatAnalysisView = lazy(() =>
+  import('./components/ThreatAnalysisView').then((m) => ({ default: m.ThreatAnalysisView }))
+);
+const XaiListView = lazy(() =>
+  import('./components/XaiListView').then((m) => ({ default: m.XaiListView }))
+);
+const ReportsView = lazy(() =>
+  import('./components/ReportsView').then((m) => ({ default: m.ReportsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
 import { DetectionDetailPage } from './components/DetectionDetailPage';
 import { XaiEvidenceDrawer } from './components/XaiEvidenceDrawer';
 import { enrichEvents } from './lib/eventEnrichment';
 import { buildRiskExplanation } from './lib/riskExplainer';
 import { applyOverrides, specOrgRiskScore } from './lib/risk-engine';
-import { MOCK_API_KEYS, MOCK_ASSETS, MOCK_AUDIT_LOGS, MOCK_EVENTS, MOCK_USERS } from './lib/mock-data';
+import { MOCK_API_KEYS, MOCK_ASSETS, MOCK_AUDIT_LOGS, MOCK_USERS } from './lib/mock-data';
 import { parseAssetCriticality, parseSaturationK } from './lib/validation';
 import { SecOpsProvider, type GoldLabel, type SecOpsContextFilter, type SecOpsState } from './lib/secops-context';
 
@@ -199,14 +226,21 @@ export default function App() {
   const [riskConfig, setRiskConfig] = useState<RiskEngineConfig>(DEFAULT_RISK_ENGINE_CONFIG);
   const [detectionOverrides, setDetectionOverrides] = useState<Record<string, DetectionOverride>>({});
   const [globalXaiId, setGlobalXaiId] = useState<string | null>(null);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(MOCK_AUDIT_LOGS);
-  const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>(MOCK_API_KEYS);
-  const [appUsers, setAppUsers] = useState<AppUser[]>(MOCK_USERS);
+  // [F01 수정] 프로덕션 번들에서는 목업(가짜) 데이터로 초기화하지 않는다.
+  // DEMO_MODE(Vite DEV 시 정적 치환)에서만 샘플 관리자/감사/키 데이터를 시드한다.
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(DEMO_MODE ? MOCK_AUDIT_LOGS : []);
+  const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>(DEMO_MODE ? MOCK_API_KEYS : []);
+  const [appUsers, setAppUsers] = useState<AppUser[]>(DEMO_MODE ? MOCK_USERS : []);
   const [notification, setNotification] = useState<NotificationConfig>({
     email: '', telegramBotToken: '', telegramChatId: '', llmEndpoint: 'http://localhost:1235/v1',
   });
   const [assetCriticality, setAssetCriticality] = useState<Record<string, number>>(() =>
-    Object.fromEntries(MOCK_ASSETS.map((a) => [a.assetId, parseAssetCriticality(a.criticalityWeight)]))
+    // [F01 수정] 프로덕션에서는 목업 자산의 중요도를 시드하지 않는다.
+    DEMO_MODE
+      ? Object.fromEntries(
+          MOCK_ASSETS.map((a) => [a.assetId, parseAssetCriticality(a.criticalityWeight)])
+        )
+      : {}
   );
   const [activeFilter, setActiveFilter] = useState<SecOpsContextFilter>({});
 
@@ -280,7 +314,12 @@ export default function App() {
     }
   }, [isDark]);
 
-  const killChains = useMemo(() => computeKillChains(events), [events]);
+  // [F06] 킬체인은 (테넌트+공격자 IP+대상 자산) 키와 설정 가능한 시간 창으로
+  // 결정론적으로 묶인다. 창 값은 설정 탭(기본 30분)에서 조정 가능하다.
+  const killChains = useMemo(
+    () => computeKillChains(events, { windowMinutes: riskConfig.killChainWindowMinutes }),
+    [events, riskConfig.killChainWindowMinutes]
+  );
 
   // 업로드/분석된 이벤트의 출발지·목적지 정보에서 자산을 도출한다.
   const visibleAssets = useMemo(() => {
@@ -463,7 +502,9 @@ export default function App() {
 
   // 신규 6개 메뉴용 플랫폼 이벤트: 실제 업로드 데이터 우선, 없으면 목업 시드(18건)
   const platformEvents = useMemo(() => {
-    const base = events.length > 0 ? enrichEvents(events, visibleAssets, labelOverrides) : MOCK_EVENTS;
+    // [F01 수정] 이벤트가 없으면 빈 배열 — 프로덕션에서 목업 공격 이벤트를
+    // 절대 노출하지 않는다(데모 시드는 DEMO_SEED 경로에서만 생성된다).
+    const base = events.length > 0 ? enrichEvents(events, visibleAssets, labelOverrides) : [];
     return applyOverrides(base, detectionOverrides);
   }, [events, visibleAssets, labelOverrides, detectionOverrides]);
 
@@ -617,7 +658,11 @@ export default function App() {
   }, [events, platformEvents, detectionOverrides]);
 
   // 킬체인 인시던트도 플랫폼 스토어 기준으로 산출해 목업 폴백에서도 표시
-  const platformKillChains = useMemo(() => computeKillChains(navigatorEvents), [navigatorEvents]);
+  // [F06] 시간 창은 전역 엔진 설정과 동일하게 유지한다.
+  const platformKillChains = useMemo(
+    () => computeKillChains(navigatorEvents, { windowMinutes: riskConfig.killChainWindowMinutes }),
+    [navigatorEvents, riskConfig.killChainWindowMinutes]
+  );
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
@@ -914,6 +959,19 @@ export default function App() {
 
           {/* Active Workspace View — 전역 스토어 컨텍스트로 감싸 13개 메뉴가 단일 상태 참조 */}
           <SecOpsProvider value={secopsValue}>
+          {/* [P4/F10 선행 완화] 지연 로드 뷰의 청크 로딩 중 폴백. */}
+          <Suspense
+            fallback={
+              <div className="space-y-4 py-6" aria-busy="true" role="status" aria-label="화면을 불러오는 중">
+                <div className="h-10 w-64 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+                <div className="h-44 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="h-40 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+                  <div className="h-40 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+                </div>
+              </div>
+            }
+          >
           {detailId ? (
             <DetectionDetailPage
               event={platformEvents.find((e) => e.id === detailId) ?? null}
@@ -982,7 +1040,7 @@ export default function App() {
               onUnlockUser={(userId) => { const u = appUsers.find((x) => x.userId === userId); setAppUsers((p) => p.map((x) => (x.userId === userId ? { ...x, status: 'ACTIVE' as const, failedLogins: 0 } : x))); if (u) addAudit('USER_UNLOCK', u.email, 'LOCKED', 'ACTIVE'); notify('사용자 잠금을 해제했습니다.'); }}
               notification={notification}
               onSaveNotification={(cfg) => { setNotification(cfg); addAudit('NOTIFICATION_UPDATE', 'notification', '-', '저장됨(시크릿 마스킹)'); }}
-              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
+              assets={visibleAssets}
               assetCriticality={assetCriticality}
               onSaveAssetCriticality={(map) => { addAudit('ASSET_CRITICALITY_UPDATE', 'asset_criticality', JSON.stringify(assetCriticality), JSON.stringify(map)); setAssetCriticality(map); notify('자산 중요도를 저장했습니다. Risk Score가 재계산됩니다.'); }}
               auditLogs={auditLogs}
@@ -1020,7 +1078,7 @@ export default function App() {
           {activeSection === 'log-analysis' && (
             <LogAnalysisView
               events={navigatorEvents}
-              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
+              assets={visibleAssets}
               labelOverrides={labelOverrides}
               onPromoteGold={handlePromoteGold}
               onNavigateToLabeling={() => navigateTo('data-labeling')}
@@ -1037,7 +1095,7 @@ export default function App() {
           {activeSection === 'data-labeling' && (
             <DataLabelingKBView
               events={navigatorEvents}
-              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
+              assets={visibleAssets}
               labelOverrides={labelOverrides}
               kbRecords={kbRecords}
               onUpdateAssetWeight={handleUpdateAssetWeight}
@@ -1051,7 +1109,7 @@ export default function App() {
               threatModel={threatModel}
               onModelGenerated={(result) => setThreatModel(result)}
               onNavigateToNavigator={() => navigateTo('navigator')}
-              assets={visibleAssets.length > 0 ? visibleAssets : MOCK_ASSETS}
+              assets={visibleAssets}
               assetCriticality={assetCriticality}
               onUpdateAssetCriticality={updateAssetCriticality}
             />
@@ -1077,6 +1135,7 @@ export default function App() {
               onOpenDetectionFilter={(filter) => navigateWithFilter('analysis', filter)}
             />
           )}
+          </Suspense>
           </SecOpsProvider>
         </main>
 

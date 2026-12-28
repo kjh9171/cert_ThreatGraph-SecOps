@@ -100,15 +100,9 @@ export const IngestionStatusView: React.FC<Props> = ({
   const hourly = useMemo(() => hourlyBuckets(events.map((e) => e.timestamp), 1, 12), [events]);
   const eps = hourly[hourly.length - 1]?.count ?? 0;
 
-  const fallbackRows: Array<LogCollectorConfig> = useMemo(
-    () => [
-      { id: 'ing-http', name: 'HTTP/WAF 수집기', enabled: true, deviceCategory: '단일 보안장비', sourceType: 'WAF', vendor: 'WAF', fileFormat: 'clf', samplePayload: '', parserNoteKo: '' },
-      { id: 'ing-smtp', name: 'SMTP 릴레이 수집기', enabled: true, deviceCategory: 'SIEM 장비', sourceType: 'SIEM-CEF', vendor: 'Postfix', fileFormat: 'cef', samplePayload: '', parserNoteKo: '' },
-      { id: 'ing-fw', name: '방화벽/IPS 수집기', enabled: true, deviceCategory: '네트워크 장비', sourceType: 'Firewall/IPS', vendor: 'FW', fileFormat: 'kv', samplePayload: '', parserNoteKo: '' },
-    ],
-    []
-  );
-  const rows = collectors.length > 0 ? collectors : fallbackRows;
+  // [F01 수정] 수집기가 없으면 목업(가짜) 수집기 행을 표시하지 않는다.
+  // 빈 목록은 아래 EmptyState("등록된 수집기가 없습니다…")로 안내된다.
+  const rows: LogCollectorConfig[] = collectors;
 
   const draftFor = (c: LogCollectorConfig): ParserDraft =>
     drafts[c.id] ?? {

@@ -238,6 +238,47 @@ export interface OrgRiskScoreOptions {
   excludedIds?: ReadonlySet<string>;
 }
 
+/** 수집(ingest) 시점 개별 이벤트 위험도 입력 — 서버/클라이언트 공용. */
+export interface IngestionRiskInput {
+  /** baseSeverity(0~10). 0이면 기여 없음(UNKNOWN 정책). */
+  baseSeverity: number;
+  /** AI/룰 신뢰도(0~100). */
+  confidence: number;
+  /** 원본(마스크드) 로그 — 응답코드 추출(M_status)에 사용. */
+  rawLog: string;
+  /** M_asset(자산 중요도). 지정하지 않으면 중립 1.0. */
+  assetMultiplier?: number;
+}
+
+/**
+ * [F06 통합] 수집 시점 개별 이벤트 기여 점수 — 단일 점수 엔진.
+ *
+ * 수식은 `computeEventRisk`와 동일한데 시간 감쇠(×e^(-λΔt))만 제외한다.
+ * 시간 감쇠는 "조회 시점"이 정해져야 하므로 조직 위험도 계산(질적 시)에
+ * 적용하고, 수집 시점 저장 값은 감쇠 이전의 결정론적 기여도로 유지한다.
+ *
+ * 기존 서버의 `baseSeverity × freqFactor` 공식은 (1) 자산/응답코드 가중치가
+ * 없고 (2) 배열 순번(idx)에 의존해 입력 순서가 바뀌면 점수가 달라지는 결함이
+ * 있었다. 이제 프론트엔드(riskScore.ts)·XAI(riskExplainer.ts)·서버가 모두
+ * 이 함수와 `computeEventRisk`라는 단일 엔진을 공유한다.
+ */
+export function computeIngestionEventScore(
+  input: IngestionRiskInput,
+  options: { assetClampMin?: number; assetClampMax?: number } = {}
+): number {
+  if (input.baseSeverity <= 0) return 0;
+  const baseScore = clamp(input.baseSeverity, 1, MAX_BASE_SEVERITY) * BASE_SCORE_SCALE;
+  const confidence = clamp(input.confidence, 0, 100) / 100;
+  const statusCode = extractStatusCode(input.rawLog);
+  const statusMultiplier = getStatusMultiplier(statusCode);
+  const assetMultiplier = clamp(
+    input.assetMultiplier ?? 1.0,
+    options.assetClampMin ?? 1,
+    options.assetClampMax ?? 2
+  );
+  return Math.round(baseScore * confidence * statusMultiplier * assetMultiplier * 10) / 10;
+}
+
 export interface OrgRiskScoreResult {
   score: number;
   level: RiskLevel;
@@ -271,6 +312,9 @@ export function computeOrgRiskScore(
   const excludeBenign = options.excludeBenign ?? true;
   const counted = events.filter((event) => {
     if (excludeBenign && event.labelStatus === 'BENIGN') return false;
+    // [F04 수정] UNKNOWN(근거 없음) 이벤트는 위험도 점수에 기여하지 않는다.
+    // 검토 목록에는 노출하되 점수·킬체인 집계에서는 제외한다.
+    if (event.labelStatus === 'UNKNOWN' || event.attackId === 'UNKNOWN') return false;
     if (options.excludedIds?.has(event.id)) return false;
     return true;
   });

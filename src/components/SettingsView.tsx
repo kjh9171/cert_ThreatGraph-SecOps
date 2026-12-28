@@ -14,7 +14,7 @@ import { DEFAULT_RISK_ENGINE_CONFIG } from '../types/security';
 import { specOrgRiskScore } from '../lib/risk-engine';
 import { resolveRiskLevel, RISK_LEVEL_META } from '../lib/riskScore';
 import { downloadCsv } from '../lib/secops-api';
-import { parseAssetCriticality, parseBaseScore, parseHalfLifeHours, parseSaturationK } from '../lib/validation';
+import { parseAssetCriticality, parseBaseScore, parseHalfLifeHours, parseKillChainWindowMinutes, parseSaturationK } from '../lib/validation';
 import { secopsFetch, SecOpsApiError } from '../lib/api-client';
 import { Card, EmptyState } from './SecOpsShared';
 
@@ -59,6 +59,10 @@ export const SettingsView: React.FC<Props> = (props) => {
   const [tab, setTab] = useState<TabId>('risk');
   const [draftK, setDraftK] = useState(props.riskConfig.saturationK);
   const [draftHalfLife, setDraftHalfLife] = useState(props.riskConfig.halfLifeHours);
+  // [F06] 킬체인 시간 창(분) — 구버전 저장 설정에 값이 없으면 기본 30분으로 대체
+  const [draftKillChainWindow, setDraftKillChainWindow] = useState(
+    parseKillChainWindowMinutes(props.riskConfig.killChainWindowMinutes)
+  );
   const [draftScores, setDraftScores] = useState<Record<string, number>>({ ...props.riskConfig.baseScores });
   const [plainKey, setPlainKey] = useState<string | null>(null);
   const [newKeyName, setNewKeyName] = useState('');
@@ -84,6 +88,7 @@ export const SettingsView: React.FC<Props> = (props) => {
       saturationK: parseSaturationK(draftK),
       halfLifeHours: parseHalfLifeHours(draftHalfLife),
       baseScores: Object.fromEntries(Object.entries(draftScores).map(([k, v]) => [k, parseBaseScore(v, DEFAULT_RISK_ENGINE_CONFIG.baseScores[k] ?? 10)])),
+      killChainWindowMinutes: parseKillChainWindowMinutes(draftKillChainWindow),
     };
     props.onSaveRiskConfig(cfg);
   };
@@ -92,6 +97,7 @@ export const SettingsView: React.FC<Props> = (props) => {
     setDraftK(DEFAULT_RISK_ENGINE_CONFIG.saturationK);
     setDraftHalfLife(DEFAULT_RISK_ENGINE_CONFIG.halfLifeHours);
     setDraftScores({ ...DEFAULT_RISK_ENGINE_CONFIG.baseScores });
+    setDraftKillChainWindow(DEFAULT_RISK_ENGINE_CONFIG.killChainWindowMinutes);
     props.notify('기본값으로 복원했습니다. [설정 저장]을 눌러 적용하세요.');
   };
 
@@ -145,6 +151,8 @@ export const SettingsView: React.FC<Props> = (props) => {
   const riskDirty =
     parseSaturationK(draftK) !== props.riskConfig.saturationK ||
     parseHalfLifeHours(draftHalfLife) !== props.riskConfig.halfLifeHours ||
+    parseKillChainWindowMinutes(draftKillChainWindow) !==
+      parseKillChainWindowMinutes(props.riskConfig.killChainWindowMinutes) ||
     JSON.stringify(draftScores) !== JSON.stringify(props.riskConfig.baseScores);
 
   const currentOrg = useMemo(
@@ -196,6 +204,11 @@ export const SettingsView: React.FC<Props> = (props) => {
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-sm text-slate-600 dark:text-slate-300">시간 감쇠 반감기 (시간)
                 <input type="number" min={0.5} max={72} step={0.5} value={draftHalfLife} onChange={(e) => setDraftHalfLife(Number(e.target.value))} className={inputCls + ' w-full'} />
+              </label>
+              {/* [F06] 킬체인 상관분석 시간 창: 같은 공격자 IP·자산 이벤트의 인접 간격
+                  이 이 값을 초과하면 새로운 공격 흐름으로 분리되어 별칭 killChainId를 받는다. */}
+              <label className="space-y-1 text-sm text-slate-600 dark:text-slate-300">킬체인 시간 창 (분, 1~240)
+                <input type="number" min={1} max={240} step={5} value={draftKillChainWindow} onChange={(e) => setDraftKillChainWindow(Number(e.target.value))} className={inputCls + ' w-full'} />
               </label>
             </div>
 

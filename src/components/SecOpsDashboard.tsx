@@ -50,6 +50,13 @@ export const SecOpsDashboard: React.FC<Props> = ({
   const org = useMemo(() => specOrgRiskScore(events, { ...ctx, windowHours: 168 }), [events, ctx]);
   const levelMeta = RISK_LEVEL_META[org.level];
 
+  // [F06 일관성] 대시보드의 모든 집계 지표가 위험도 엔진과 동일한 제외 기준을
+  // 사용한다: 오탐(BENIGN)·근거 없음(UNKNOWN) 이벤트를 점수 기여 집계에서 제외.
+  // → 상위 공격유형/상위 IP/시간대 bars/흐름 다이어그램과 org Risk Score의
+  //   "활성 N건"이 같은 데이터·같은 제외 정책을 공유한다.
+  const isScoredEvent = (e: EnrichedSecurityEvent) =>
+    e.labelStatus !== 'BENIGN' && e.labelStatus !== 'UNKNOWN' && e.attackId !== 'UNKNOWN';
+
   // 직전 24시간 대비 증감: 현재 24h 코호트 vs 직전 24h 코호트(기준시각을 윈도 끝으로 고정)
   const delta24 = useMemo(() => {
     const now = new Date(nowMs);
@@ -83,7 +90,7 @@ export const SecOpsDashboard: React.FC<Props> = ({
   const topTypes = useMemo(() => {
     const agg = new Map<string, { count: number; score: number }>();
     for (const e of events) {
-      if (e.labelStatus === 'BENIGN') continue;
+      if (!isScoredEvent(e)) continue;
       const cur = agg.get(e.attackType) ?? { count: 0, score: 0 };
       cur.count++;
       cur.score += specEventRisk(e, ctx).eventScore;
@@ -94,19 +101,19 @@ export const SecOpsDashboard: React.FC<Props> = ({
 
   const topIps = useMemo(() => {
     const agg = new Map<string, number>();
-    for (const e of events) if (e.labelStatus !== 'BENIGN') agg.set(e.srcIp, (agg.get(e.srcIp) ?? 0) + 1);
+    for (const e of events) if (isScoredEvent(e)) agg.set(e.srcIp, (agg.get(e.srcIp) ?? 0) + 1);
     return Array.from(agg.entries()).map(([ip, count]) => ({ ip, count })).sort((a, b) => b.count - a.count).slice(0, 5);
   }, [events]);
 
   const hourly = useMemo(
-    () => hourlyBuckets(events.filter((e) => e.labelStatus !== 'BENIGN').map((e) => e.timestamp), 1, 12),
+    () => hourlyBuckets(events.filter(isScoredEvent).map((e) => e.timestamp), 1, 12),
     [events]
   );
 
   const flows = useMemo(() => {
     const agg = new Map<string, { src: string; type: string; asset: string; count: number; repId: string }>();
     for (const e of events) {
-      if (e.labelStatus === 'BENIGN') continue;
+      if (!isScoredEvent(e)) continue;
       const key = `${e.srcIp}|${e.attackType}|${e.dstAsset.assetId}`;
       const cur = agg.get(key) ?? { src: e.srcIp, type: e.attackType, asset: e.dstAsset.name, count: 0, repId: e.id };
       cur.count++;
@@ -131,7 +138,7 @@ export const SecOpsDashboard: React.FC<Props> = ({
   const diagramFlows = useMemo(() => {
     const agg = new Map<string, { src: string; type: string; asset: string; count: number; repId: string }>();
     for (const e of events) {
-      if (e.labelStatus === 'BENIGN') continue;
+      if (!isScoredEvent(e)) continue;
       const key = `${e.srcIp}|${e.attackType}|${e.dstAsset.assetId}`;
       const cur = agg.get(key) ?? { src: e.srcIp, type: e.attackType, asset: e.dstAsset.name, count: 0, repId: e.id };
       cur.count++;
@@ -267,9 +274,21 @@ export const SecOpsDashboard: React.FC<Props> = ({
             <Card title="시스템 상태">
               <div className="space-y-2 text-xs">
                 <div className="flex items-center gap-2"><Server className="h-4 w-4 text-slate-400" /><span>수집기 {collectors.filter((c) => c.enabled).length}/{collectors.length} 활성</span>
-                  <span className="ml-auto font-mono text-emerald-600 dark:text-emerald-400">{collectors.some((c) => c.enabled) ? '정상' : '대기'}</span></div>
-                <div className="flex items-center gap-2"><Globe className="h-4 w-4 text-slate-400" /><span>HTTP/WAF 파이프라인</span><span className="ml-auto font-mono text-emerald-600 dark:text-emerald-400">연결됨</span></div>
-                <div className="flex items-center gap-2"><Mail className="h-4 w-4 text-slate-400" /><span>SMTP 릴레이</span><span className="ml-auto font-mono text-emerald-600 dark:text-emerald-400">연결됨</span></div>
+                  <span className={`ml-auto font-mono ${collectors.some((c) => c.enabled) ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>{collectors.some((c) => c.enabled) ? '정상' : '대기'}</span></div>
+                {/* [F01 수정] 파이프라인 연결 상태는 하드코딩("연결됨") 대신
+                    실제로 활성화된 수집기 설정에서 파생시킨다. */}
+                {(() => {
+                  const wafConnected = collectors.some((c) => c.enabled && /waf|http|web|nginx/i.test(`${c.sourceType} ${c.vendor ?? ''}`));
+                  const smtpConnected = collectors.some((c) => c.enabled && /smtp|mail|postfix/i.test(`${c.sourceType} ${c.vendor ?? ''} ${c.name}`));
+                  const statusCls = (connected: boolean) =>
+                    connected ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400';
+                  return (
+                    <>
+                      <div className="flex items-center gap-2"><Globe className="h-4 w-4 text-slate-400" /><span>HTTP/WAF 파이프라인</span><span className={`ml-auto font-mono ${statusCls(wafConnected)}`}>{wafConnected ? '연결됨' : '미연결'}</span></div>
+                      <div className="flex items-center gap-2"><Mail className="h-4 w-4 text-slate-400" /><span>SMTP 릴레이</span><span className={`ml-auto font-mono ${statusCls(smtpConnected)}`}>{smtpConnected ? '연결됨' : '미연결'}</span></div>
+                    </>
+                  );
+                })()}
               </div>
               <p className="mt-3 text-[11px] text-slate-400 dark:text-slate-500">마지막 이벤트 {events[0] ? new Date(events[0].timestamp).toLocaleString('ko-KR') : '-'} · XAI 근거는 표 행의 [XAI 근거 보기]에서 확인</p>
               <button type="button" onClick={() => events[0] && onOpenXai(events[0].id)} className="mt-2 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">

@@ -21,6 +21,12 @@ const FALLBACK_ASSET: AssetConfig = {
 
 export function deriveLabelStatus(event: AnalyzedEvent): LabelStatus {
   if (event.suppressedAsNoise) return 'BENIGN';
+  // [F04 수정] 분류 근거가 없는 이벤트(attackId/tacticId가 UNKNOWN)는
+  // PENDING/AI_PRELABELED로 승격하지 않고 UNKNOWN 검토 큐로 보낸다.
+  // UNKNOWN은 위험도 점수·킬체인에서 제외되지만 검토 목록에는 노출된다.
+  if (event.attackId === 'UNKNOWN' || event.tacticId === 'UNKNOWN' || !event.tacticId) {
+    return 'UNKNOWN';
+  }
   if (event.confidence >= 95) return 'AI_PRELABELED';
   return 'PENDING';
 }
@@ -116,6 +122,9 @@ export function labelBadgeClass(status: LabelStatus): string {
       return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800';
     case 'BENIGN':
       return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+    // [F04] UNKNOWN(근거 없음) — 주황 계열로 "검토 필요"를 시각적으로 구분한다.
+    case 'UNKNOWN':
+      return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800';
     default:
       return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800';
   }

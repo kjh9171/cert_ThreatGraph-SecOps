@@ -49,6 +49,8 @@ const LABEL_FILTERS: Array<'ALL' | LabelStatus> = [
   'AI_PRELABELED',
   'BENIGN',
   'PENDING',
+  // [F04] 근거 없는 미분류 이벤트의 검토 상태 — 검토 목록 필터에 노출한다.
+  'UNKNOWN',
 ];
 
 const LABEL_RANK: Record<LabelStatus, number> = {
@@ -56,6 +58,8 @@ const LABEL_RANK: Record<LabelStatus, number> = {
   AI_PRELABELED: 3,
   PENDING: 2,
   BENIGN: 1,
+  // UNKNOWN은 검토 대상이므로 BENIGN보다 위에 둔다(위험도 점수와 무관한 검토 큐).
+  UNKNOWN: 1.5,
 };
 
 interface TimeBucket {
@@ -135,6 +139,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
       AI_PRELABELED: 0,
       BENIGN: 0,
       PENDING: 0,
+      UNKNOWN: 0,
     };
     for (const event of enriched) counts[event.labelStatus] += 1;
     return counts;
