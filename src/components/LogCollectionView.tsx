@@ -371,7 +371,10 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* [F12] 390px 모바일: shrink-0이 max-content 폭(376px)을 고정해 카드 콘텐츠
+               폭(342px)을 21px overrun시켰다. shrink를 허용해 좁은 화면에서 내부
+               flex-wrap이 버튼들을 줄바꿈하도록 한다(부모가 flex-wrap이므로 줄 분리도 가능). */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={openCreateForm}

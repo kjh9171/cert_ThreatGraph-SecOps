@@ -276,7 +276,9 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* [F12] 390px 모바일: 툴바가 한 줄에 강요되면 가로 오버플로가 생기므로
+              flex-wrap으로 좁은 뷰포트에서 두 줄로 접을 수 있게 한다. */}
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
               <button
                 type="button"

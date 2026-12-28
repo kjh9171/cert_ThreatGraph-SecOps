@@ -951,11 +951,19 @@ export default function App() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="lg:hidden font-semibold text-sm whitespace-nowrap">
+            {/* [F12] 390px 모바일: 우측 그룹(뱃지+아이콘+CTA)이 약 310px을 점유해
+                좌측에 남는 폭이 32px에 못 미친다. brand를 그대로 두면 nowrap
+                텍스트가 우측 요소 아래로 겹쳐 렌더된다(가로 스크롤바는 없으나
+                시인성 파손). sm 미만에서는 brand를 숨기고(서랍 드로어 헤더에
+                brand가 재노출됨), 섹션 라벨(truncate)만 남긴다. */}
+            <span className="hidden sm:inline lg:hidden font-semibold text-sm whitespace-nowrap">
               ThreatGraph SecOps
             </span>
             <span className="text-xs text-slate-400 hidden lg:inline">/</span>
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+            {/* [F12] 390px: 좌측 할당 폭이 32px 수준이라 라벨이 몇 px만 남으면
+                글자 조각(슬리버)가 렌더된다. sm 미만에서는 라벨도 숨기고
+                (각 뷰 카드 제명이 문맥을 담당), sm 이상에서 노출한다. */}
+            <span className="hidden sm:inline text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
               {detailId ? `탐지 상세 · ${detailId}` : currentNav.label}
             </span>
             <span className="text-xs text-slate-400 hidden sm:inline">·</span>

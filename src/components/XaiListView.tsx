@@ -35,7 +35,10 @@ export const XaiListView: React.FC<{
           <EmptyState message="XAI 분석 대상 이벤트가 없습니다." onReset={() => setQuery('')} />
         ) : (
           <div className="grid gap-4 lg:grid-cols-5">
-            <div className="space-y-2 lg:col-span-3">
+            {/* [F12] 390px 모바일: grid 아이템의 기본 min-width:auto가 truncate·모노텍스트의
+                min-content 폭을 트랙에 강요해 가로 오버플로를 만든다. min-w-0으로
+                컨테이너 폭에 수축하게 한다(flex/그리드 자식 min-w-0 표준 패턴). */}
+            <div className="min-w-0 space-y-2 lg:col-span-3">
               {rows.map(({ event, score }) => (
                 <button key={event.id} type="button" onClick={() => setSelectedId(event.id)}
                   className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm ${selected?.event.id === event.id ? 'border-blue-400 bg-blue-50/60 dark:border-blue-700 dark:bg-blue-950/30' : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50'}`}>
@@ -52,7 +55,7 @@ export const XaiListView: React.FC<{
               ))}
             </div>
             {selected && (
-              <div className="space-y-3 rounded-lg border border-slate-200 p-3 lg:col-span-2 dark:border-slate-800">
+              <div className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-3 lg:col-span-2 dark:border-slate-800">
                 <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">선택 이벤트 요약</div>
                 <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200">{selected.event.reasoningKo}</p>
                 <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-slate-50 p-2 font-mono text-xs text-slate-700 dark:bg-slate-950 dark:text-slate-300">{selected.event.rawLogMasked}</pre>

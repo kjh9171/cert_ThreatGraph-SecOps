@@ -299,7 +299,9 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+            {/* [F12] 390px 모바일: 모드 전환 세그먼트 버튼 3개가 shrink-0이라 합친 폭이
+                뷰포트(342px 콘텐츠 폭)를 넘는다. flex-wrap으로 좁은 화면에서 2행 배치. */}
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={() => setLayerMode('detections')}
