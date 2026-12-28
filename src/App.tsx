@@ -68,7 +68,7 @@ import { DetectionDetailPage } from './components/DetectionDetailPage';
 import { XaiEvidenceDrawer } from './components/XaiEvidenceDrawer';
 import { enrichEvents } from './lib/eventEnrichment';
 import { buildRiskExplanation } from './lib/riskExplainer';
-import { applyOverrides } from './lib/risk-engine';
+import { applyOverrides, specOrgRiskScore } from './lib/risk-engine';
 import { MOCK_API_KEYS, MOCK_ASSETS, MOCK_AUDIT_LOGS, MOCK_EVENTS, MOCK_USERS } from './lib/mock-data';
 import { parseAssetCriticality } from './lib/validation';
 
@@ -144,9 +144,13 @@ interface ParsedRoute {
   detailId: string | null;
 }
 
-function parseHashRoute(): ParsedRoute {
-  const raw = window.location.hash.replace(/^#\/?/, '');
-  const parts = raw.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
+/** History API 경로 파싱 — 구 해시 라우트(#/...)로 진입하면 정식 경로로 교체 리다이렉트 */
+function parseRoute(): ParsedRoute {
+  if (window.location.hash.startsWith('#/')) {
+    const legacyPath = window.location.hash.slice(1);
+    window.history.replaceState(null, '', legacyPath + window.location.search);
+  }
+  const parts = window.location.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
   if (parts[0] === 'detections' && parts[1]) {
     return { section: 'analysis', analysisType: 'ALL', detailId: parts[1] };
   }
@@ -155,6 +159,10 @@ function parseHashRoute(): ParsedRoute {
   }
   const section = parts[0] ? PATH_SECTION[parts[0]] : undefined;
   return { section: section ?? 'dashboard', analysisType: 'ALL', detailId: null };
+}
+
+function routePath(section: ActiveSection, param?: string): string {
+  return param ? `/${SECTION_PATH[section]}/${encodeURIComponent(param)}` : `/${SECTION_PATH[section]}`;
 }
 
 const clampAssetWeight = (weight: number): number =>
@@ -183,9 +191,9 @@ const INITIAL_LABEL_OVERRIDES: Record<string, LabelStatus> = {
 const DEMO_SEED = DEMO_MODE ? getDemoSeedData() : null;
 
 export default function App() {
-  const [activeSection, setActiveSection] = useState<ActiveSection>(() => parseHashRoute().section);
-  const [analysisType, setAnalysisType] = useState<string>(() => parseHashRoute().analysisType);
-  const [detailId, setDetailId] = useState<string | null>(() => parseHashRoute().detailId);
+  const [activeSection, setActiveSection] = useState<ActiveSection>(() => parseRoute().section);
+  const [analysisType, setAnalysisType] = useState<string>(() => parseRoute().analysisType);
+  const [detailId, setDetailId] = useState<string | null>(() => parseRoute().detailId);
   const [isDark, setIsDark] = useState(false);
   const [riskConfig, setRiskConfig] = useState<RiskEngineConfig>(DEFAULT_RISK_ENGINE_CONFIG);
   const [detectionOverrides, setDetectionOverrides] = useState<Record<string, DetectionOverride>>({});
@@ -210,20 +218,27 @@ export default function App() {
     }, ...prev]);
   };
 
+  const applyRoute = () => {
+    const route = parseRoute();
+    setActiveSection(route.section);
+    setAnalysisType(route.analysisType);
+    setDetailId(route.detailId);
+  };
+
   const navigateTo = (section: ActiveSection, param?: string) => {
-    const path = param ? `${SECTION_PATH[section]}/${encodeURIComponent(param)}` : SECTION_PATH[section];
-    window.location.hash = `/${path}`;
+    window.history.pushState(null, '', routePath(section, param));
+    applyRoute();
+  };
+
+  const openDetection = (id: string) => {
+    window.history.pushState(null, '', `/detections/${encodeURIComponent(id)}`);
+    applyRoute();
   };
 
   useEffect(() => {
-    const onHashChange = () => {
-      const route = parseHashRoute();
-      setActiveSection(route.section);
-      setAnalysisType(route.analysisType);
-      setDetailId(route.detailId);
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', applyRoute);
+    return () => window.removeEventListener('popstate', applyRoute);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const [techniques, setTechniques] = useState<AttackTechnique[]>(ATTACK_TECHNIQUES);
@@ -483,6 +498,11 @@ export default function App() {
     setDetectionOverrides((p) => ({ ...p, [id]: { ...p[id], ...patch } }));
   };
 
+  const platformOrg = useMemo(
+    () => specOrgRiskScore(platformEvents, { ...riskCtx, windowHours: 168 }),
+    [platformEvents, riskCtx]
+  );
+
   const handleSaveRiskConfig = (cfg: RiskEngineConfig) => {
     addAudit('RISK_CONFIG_UPDATE', 'risk-engine', `K=${riskConfig.saturationK},반감기=${riskConfig.halfLifeHours}h`, `K=${cfg.saturationK},반감기=${cfg.halfLifeHours}h`);
     setRiskConfig(cfg);
@@ -679,6 +699,19 @@ export default function App() {
             </div>
           )}
 
+          {/* CRITICAL 임계치 초과 시 전역 액션 배너 (대시보드 외 화면) */}
+          {!detailId && activeSection !== 'dashboard' && platformOrg.score >= 80 && (
+            <button
+              type="button"
+              onClick={() => navigateTo('dashboard')}
+              className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-left text-sm text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-950/70"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span><strong>액션 필요:</strong> 조직 Risk Score {platformOrg.score.toFixed(1)}점 (CRITICAL). 대시보드에서 상위 이벤트를 확인하세요.</span>
+              <span className="ml-auto text-xs font-semibold">대시보드로 이동 →</span>
+            </button>
+          )}
+
           {/* Top 4-Column KPI Strip (single elevation, hairline grid, tabular numerals) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
             <div className="p-4 space-y-1">
@@ -758,7 +791,7 @@ export default function App() {
               riskConfig={riskConfig}
               onOpenAnalysis={(t) => navigateTo('analysis', t)}
               onOpenXai={setGlobalXaiId}
-              onOpenDetection={(id) => { window.location.hash = `/detections/${id}`; }}
+              onOpenDetection={openDetection}
             />
           ) : activeSection === 'ingestion' ? (
             <IngestionStatusView
@@ -774,14 +807,14 @@ export default function App() {
               riskCtx={riskCtx}
               riskConfig={riskConfig}
               onOpenXai={setGlobalXaiId}
-              onOpenDetection={(id) => { window.location.hash = `/detections/${id}`; }}
+              onOpenDetection={openDetection}
             />
           ) : activeSection === 'xai' ? (
             <XaiListView
               events={platformEvents}
               riskCtx={riskCtx}
               onOpenXai={setGlobalXaiId}
-              onOpenDetection={(id) => { window.location.hash = `/detections/${id}`; }}
+              onOpenDetection={openDetection}
             />
           ) : activeSection === 'reports' ? (
             <ReportsView enriched={platformEvents} rawEvents={events} riskCtx={riskCtx} riskConfig={riskConfig} />
@@ -804,6 +837,7 @@ export default function App() {
               onSaveAssetCriticality={(map) => { addAudit('ASSET_CRITICALITY_UPDATE', 'asset_criticality', JSON.stringify(assetCriticality), JSON.stringify(map)); setAssetCriticality(map); notify('자산 중요도를 저장했습니다. Risk Score가 재계산됩니다.'); }}
               auditLogs={auditLogs}
               notify={notify}
+              notifyError={(msg) => setToast({ type: 'error', message: msg })}
             />
           ) : activeSection === 'navigator' && (
             <AttackNavigator
@@ -928,7 +962,16 @@ export default function App() {
         open={Boolean(globalXaiId && globalExplanation)}
         explanation={globalExplanation}
         onClose={() => setGlobalXaiId(null)}
-        onOpenFullDetail={(id) => { setGlobalXaiId(null); window.location.hash = `/detections/${id}`; }}
+        onOpenFullDetail={(id) => { setGlobalXaiId(null); openDetection(id); }}
+        onLabelEvent={(id, label) => {
+          handleDetectionOverride(id, { labelStatus: label });
+          notify(label === 'GOLD' ? `${id}을 정탐(GOLD)으로 확정했습니다. Risk Score가 재계산됩니다.` : `${id}을 오탐(BENIGN)으로 처리했습니다. Risk Score에서 제외됩니다.`);
+        }}
+        onOpenHeatmap={(techniqueId) => {
+          sessionStorage.setItem('highlightTechnique', techniqueId);
+          setGlobalXaiId(null);
+          navigateTo('navigator');
+        }}
       />
     </div>
   );

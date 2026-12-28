@@ -1132,6 +1132,35 @@ ${capecCatalog}
     }
   });
 
+  // 위험도 임계치 알림 → Telegram 전송 (토큰은 서버 환경변수만 사용, 클라이언트 토큰 무시)
+  app.post('/api/notify/telegram', async (req, res) => {
+    const tenantId = req.headers['x-tenant-id'];
+    if (typeof tenantId !== 'string' || tenantId.length === 0 || tenantId.length > 64) {
+      res.status(400).json({ ok: false, error: 'x-tenant-id 헤더가 필요합니다.' });
+      return;
+    }
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (text.length < 1 || text.length > 3900) {
+      res.status(400).json({ ok: false, error: '알림 메시지는 1~3900자여야 합니다.' });
+      return;
+    }
+    const botToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
+    const chatId = process.env.TELEGRAM_CHAT_ID ?? '';
+    if (!botToken || !chatId) {
+      res.status(503).json({
+        ok: false,
+        error: '서버에 TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID 환경변수가 설정되지 않았습니다.',
+      });
+      return;
+    }
+    const result = await sendTelegramMessage({ botToken, chatId }, text);
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.error ?? 'Telegram 전송에 실패했습니다.' });
+      return;
+    }
+    res.json({ ok: true, messageId: result.messageId });
+  });
+
   // API 미매칭 경로 및 예외 처리
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: '존재하지 않는 API 경로입니다.' });

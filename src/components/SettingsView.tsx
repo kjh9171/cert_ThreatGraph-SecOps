@@ -15,6 +15,7 @@ import { specOrgRiskScore } from '../lib/risk-engine';
 import { resolveRiskLevel, RISK_LEVEL_META } from '../lib/riskScore';
 import { downloadCsv } from '../lib/secops-api';
 import { parseAssetCriticality, parseBaseScore, parseHalfLifeHours, parseSaturationK } from '../lib/validation';
+import { secopsFetch, SecOpsApiError } from '../lib/api-client';
 import { Card, EmptyState } from './SecOpsShared';
 
 type TabId = 'risk' | 'integration' | 'users' | 'assets' | 'audit';
@@ -37,6 +38,7 @@ interface Props {
   onSaveAssetCriticality: (map: Record<string, number>) => void;
   auditLogs: AuditLogEntry[];
   notify: (msg: string) => void;
+  notifyError?: (msg: string) => void;
 }
 
 const TABS: Array<{ id: TabId; label: string }> = [
@@ -120,6 +122,21 @@ export const SettingsView: React.FC<Props> = (props) => {
       setLlmStatus('연결 실패 — 로컬 LLM이 실행 중인지 확인하세요. (예: LM Studio http://localhost:1235/v1)');
     } finally {
       clearTimeout(timer);
+    }
+  };
+
+  // 서버 엔드포인트 경유 전송 — 봇 토큰은 서버 환경변수(TELEGRAM_BOT_TOKEN)가 정본이며
+  // 클라이언트 입력값은 전송하지 않는다. 환경변수 미설정 시 서버가 503을 반환한다.
+  const testTelegram = async () => {
+    try {
+      const res = await secopsFetch<{ ok: boolean; messageId?: number }>('/api/notify/telegram', {
+        method: 'POST',
+        body: JSON.stringify({ text: `[ThreatGraph SecOps] 테스트 알림입니다. (Risk Score 임계치 연동 확인, ${new Date().toLocaleString('ko-KR')})` }),
+      });
+      props.notify(`테스트 알림을 발송했습니다. (message_id: ${res.messageId ?? '-'})`);
+    } catch (err) {
+      const msg = err instanceof SecOpsApiError ? err.message : '알림 전송에 실패했습니다.';
+      (props.notifyError ?? props.notify)(msg);
     }
   };
 
@@ -223,7 +240,7 @@ export const SettingsView: React.FC<Props> = (props) => {
             </div>
             <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => { props.onSaveNotification(notif); props.notify('알림 채널을 저장했습니다.'); }} className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-700">저장</button>
-              <button type="button" onClick={() => props.notify(notif.telegramBotToken && notif.telegramChatId ? '테스트 알림을 발송했습니다. (운영 연동 시 Telegram API로 전송)' : 'Telegram 토큰/Chat ID를 먼저 입력하세요.')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"><Send className="h-4 w-4" /> 테스트 알림 발송</button>
+              <button type="button" onClick={() => { void testTelegram(); }} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"><Send className="h-4 w-4" /> 테스트 알림 발송</button>
             </div>
           </Card>
         </div>

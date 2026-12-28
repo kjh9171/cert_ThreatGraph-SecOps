@@ -29,6 +29,8 @@ interface OrgRiskScoreCardProps {
     assetCriticality?: Record<string, number>;
     excludedIds?: ReadonlySet<string>;
   };
+  /** 산출 근거 드로어 열기 (지정 시에만 버튼 노출) */
+  onExplain?: () => void;
 }
 
 const WINDOWS: Array<{ label: string; hours: number | null }> = [
@@ -46,6 +48,7 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
   events,
   saturationK,
   engine,
+  onExplain,
 }) => {
   const [windowHours, setWindowHours] = useState<number | null>(168);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -99,6 +102,15 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
               );
             })}
           </div>
+          {onExplain && (
+            <button
+              type="button"
+              onClick={onExplain}
+              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/70"
+            >
+              산출 근거 보기
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setNowMs(Date.now())}

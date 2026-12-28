@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
-import { ArrowRight, Globe, Mail, Server } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, Globe, Mail, RefreshCw, Server } from 'lucide-react';
 import type { EnrichedSecurityEvent, LogCollectorConfig, RiskEngineConfig } from '../types/security';
-import { specOrgRiskScore, specEventRisk, type RiskEngineContext } from '../lib/risk-engine';
+import { specOrgRiskScore, specEventRisk, excludedIdsOf, type RiskEngineContext } from '../lib/risk-engine';
 import { RISK_LEVEL_META } from '../lib/riskScore';
 import { OrgRiskScoreCard } from './OrgRiskScoreCard';
-import { Card, EmptyState, HBar, HourlyBars, hourlyBuckets } from './SecOpsShared';
+import { RiskScoreBreakdownDrawer } from './RiskScoreBreakdownDrawer';
+import { Card, EmptyState, HBar, HourlyBars, Skeleton, hourlyBuckets } from './SecOpsShared';
 
 interface Props {
   events: EnrichedSecurityEvent[];
@@ -25,8 +26,55 @@ export const SecOpsDashboard: React.FC<Props> = ({
   onOpenXai,
   onOpenDetection,
 }) => {
-  const org = useMemo(() => specOrgRiskScore(events, { ...riskCtx, windowHours: 168 }), [events, riskCtx]);
+  const [explainOpen, setExplainOpen] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const t = setTimeout(() => setLoading(false), 500);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [autoRefresh]);
+
+  const ctx: RiskEngineContext = useMemo(() => ({ ...riskCtx, now: new Date(nowMs) }), [riskCtx, nowMs]);
+  const org = useMemo(() => specOrgRiskScore(events, { ...ctx, windowHours: 168 }), [events, ctx]);
   const levelMeta = RISK_LEVEL_META[org.level];
+
+  // 직전 24시간 대비 증감: 현재 24h 코호트 vs 직전 24h 코호트(기준시각을 윈도 끝으로 고정)
+  const delta24 = useMemo(() => {
+    const now = new Date(nowMs);
+    const inRange = (e: EnrichedSecurityEvent, fromH: number, toH: number) => {
+      const t = new Date(e.timestamp).getTime();
+      return !Number.isNaN(t) && nowMs - t > fromH * 3_600_000 && nowMs - t <= toH * 3_600_000;
+    };
+    const cur = specOrgRiskScore(events.filter((e) => inRange(e, 0, 24)), { ...ctx, now, windowHours: null }).score;
+    const prevEnd = new Date(nowMs - 24 * 3_600_000);
+    const prev = specOrgRiskScore(events.filter((e) => inRange(e, 24, 48)), { ...ctx, now: prevEnd, windowHours: null }).score;
+    return Math.round((cur - prev) * 10) / 10;
+  }, [events, ctx, nowMs]);
+
+  const excludedCount = useMemo(() => {
+    const excluded = excludedIdsOf(ctx.overrides);
+    return events.filter((e) => e.labelStatus === 'BENIGN' || excluded.has(e.id)).length;
+  }, [events, ctx]);
+
+  const topContributor = useMemo(() => {
+    const excluded = excludedIdsOf(ctx.overrides);
+    let best: EnrichedSecurityEvent | null = null;
+    let bestScore = -1;
+    for (const e of events) {
+      if (e.labelStatus === 'BENIGN' || excluded.has(e.id)) continue;
+      const s = specEventRisk(e, ctx).eventScore;
+      if (s > bestScore) { bestScore = s; best = e; }
+    }
+    return best;
+  }, [events, ctx]);
 
   const topTypes = useMemo(() => {
     const agg = new Map<string, { count: number; score: number }>();
@@ -34,11 +82,11 @@ export const SecOpsDashboard: React.FC<Props> = ({
       if (e.labelStatus === 'BENIGN') continue;
       const cur = agg.get(e.attackType) ?? { count: 0, score: 0 };
       cur.count++;
-      cur.score += specEventRisk(e, riskCtx).eventScore;
+      cur.score += specEventRisk(e, ctx).eventScore;
       agg.set(e.attackType, cur);
     }
     return Array.from(agg.entries()).map(([type, v]) => ({ type, ...v })).sort((a, b) => b.score - a.score).slice(0, 5);
-  }, [events, riskCtx]);
+  }, [events, ctx]);
 
   const topIps = useMemo(() => {
     const agg = new Map<string, number>();
@@ -60,12 +108,34 @@ export const SecOpsDashboard: React.FC<Props> = ({
       cur.count++;
       agg.set(key, cur);
     }
-    return Array.from(agg.values()).sort((a, b) => b.count - a.count).slice(0, 6);
+    const sorted = Array.from(agg.values()).sort((a, b) => b.count - a.count);
+    const top = sorted.slice(0, 5);
+    const rest = sorted.slice(5);
+    if (rest.length > 0) {
+      top.push({
+        src: '기타 (Others)',
+        type: `${rest.length}개 흐름 병합`,
+        asset: `${rest.reduce((sum, f) => sum + f.count, 0)}건`,
+        count: rest.reduce((sum, f) => sum + f.count, 0),
+        repId: '',
+      });
+    }
+    return top;
   }, [events]);
 
   const httpCount = events.filter((e) => e.sourceType === 'WAF' || e.sourceType === 'Nginx').length;
   const smtpCount = events.filter((e) => /smtp/i.test(e.sourceType) || /smtp/i.test(e.attackType)).length;
   const maxTypeScore = Math.max(1, ...topTypes.map((t) => t.score));
+
+  if (loading) {
+    return (
+      <div className="space-y-5 text-[15px]" aria-busy="true">
+        <Skeleton className="h-10" />
+        <Skeleton className="h-44" />
+        <div className="grid gap-5 lg:grid-cols-2"><Skeleton className="h-52" /><Skeleton className="h-52" /></div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 text-[15px]">
@@ -73,21 +143,55 @@ export const SecOpsDashboard: React.FC<Props> = ({
         <span className={`rounded border px-2 py-1 text-xs font-semibold ${levelMeta.badgeClass}`}>
           Risk {org.score.toFixed(1)} · {org.level} ({levelMeta.labelKo})
         </span>
+        <span className={`font-mono text-xs tabular-nums ${delta24 > 0 ? 'text-red-600 dark:text-red-400' : delta24 < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+          24h 대비 {delta24 > 0 ? '▲' : delta24 < 0 ? '▼' : '—'} {Math.abs(delta24).toFixed(1)}
+        </span>
         <span className="text-xs text-slate-500 dark:text-slate-400">
-          HTTP {httpCount}건 · SMTP {smtpCount}건 · 활성 {events.filter((e) => e.labelStatus !== 'BENIGN').length}건 (K={riskConfig.saturationK})
+          HTTP {httpCount}건 · SMTP {smtpCount}건 · 활성 {org.eventCount}건 · 오탐/억제 제외 {excludedCount}건 · burst ×{org.burstMultiplier.toFixed(2)} (K={riskConfig.saturationK})
+        </span>
+        <span className="ml-auto flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <RefreshCw className={`h-3.5 w-3.5 ${autoRefresh ? 'animate-spin' : ''}`} />
+          마지막 갱신 {new Date(nowMs).toLocaleTimeString('ko-KR')}
+          <button type="button" role="switch" aria-checked={autoRefresh} onClick={() => { setAutoRefresh((v) => !v); setNowMs(Date.now()); }}
+            className={`relative h-5 w-9 rounded-full transition-colors ${autoRefresh ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'}`} title="30초 자동 새로고침">
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${autoRefresh ? 'left-[18px]' : 'left-0.5'}`} />
+          </button>
+          <span>30초 자동갱신 {autoRefresh ? 'ON' : 'OFF'}</span>
         </span>
       </div>
+
+      {org.score >= 80 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200" role="alert">
+          <AlertTriangle className="h-5 w-5 shrink-0" />
+          <span><strong>액션 필요:</strong> Risk Score {org.score.toFixed(1)}점(CRITICAL 임계 80 초과). {levelMeta.actionKo}</span>
+          {topContributor && (
+            <button type="button" onClick={() => onOpenXai(topContributor.id)} className="ml-auto rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700">
+              상위 이벤트 XAI 보기 ({topContributor.id})
+            </button>
+          )}
+        </div>
+      )}
 
       <OrgRiskScoreCard
         events={events}
         saturationK={riskConfig.saturationK}
+        onExplain={() => setExplainOpen(true)}
         engine={{
           halfLifeHours: riskConfig.halfLifeHours,
           baseScores: riskConfig.baseScores,
           assetClampMin: 0.8,
           assetClampMax: 1.5,
-          assetCriticality: riskCtx.assetCriticality,
+          assetCriticality: ctx.assetCriticality,
         }}
+      />
+      <RiskScoreBreakdownDrawer
+        open={explainOpen}
+        events={events}
+        riskCtx={ctx}
+        org={org}
+        onClose={() => setExplainOpen(false)}
+        onOpenXai={(id) => { setExplainOpen(false); onOpenXai(id); }}
+        onOpenDetection={(id) => { setExplainOpen(false); onOpenDetection(id); }}
       />
 
       {events.length === 0 ? (
@@ -109,7 +213,7 @@ export const SecOpsDashboard: React.FC<Props> = ({
 
           <Card title="공격 경로 (Sankey 요약)" desc="출발지 IP → 공격 유형 → 대상 자산 흐름 (행 클릭 시 상세)">
             <div className="space-y-2">
-              {flows.map((f) => (
+              {flows.map((f) => f.repId ? (
                 <button key={`${f.src}-${f.type}-${f.asset}`} type="button" onClick={() => onOpenDetection(f.repId)}
                   className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60">
                   <Globe className="h-3.5 w-3.5 text-slate-400" />
@@ -120,6 +224,12 @@ export const SecOpsDashboard: React.FC<Props> = ({
                   <span className="text-slate-600 dark:text-slate-300">{f.asset}</span>
                   <span className="ml-auto tabular-nums text-slate-500 dark:text-slate-400">{f.count}건</span>
                 </button>
+              ) : (
+                <div key={`${f.src}-${f.type}-${f.asset}`} className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-dashed border-slate-200 px-3 py-2 text-xs text-slate-400 dark:border-slate-800">
+                  <span className="font-mono">{f.src}</span>
+                  <span>→ {f.type}</span>
+                  <span className="ml-auto tabular-nums">{f.count}건</span>
+                </div>
               ))}
               {flows.length === 0 && <p className="text-xs text-slate-500">활성 흐름이 없습니다.</p>}
             </div>

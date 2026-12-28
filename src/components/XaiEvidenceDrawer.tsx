@@ -18,6 +18,10 @@ interface XaiEvidenceDrawerProps {
   onClose: () => void;
   /** 전체 상세페이지(/detections/[id])로 열기 */
   onOpenFullDetail?: (eventId: string) => void;
+  /** 정탐(GOLD)/오탐(BENIGN) 즉시 확정 — 지정 시에만 버튼 노출 */
+  onLabelEvent?: (eventId: string, label: 'GOLD' | 'BENIGN') => void;
+  /** ATT&CK 히트맵에서 해당 기법으로 이동 */
+  onOpenHeatmap?: (techniqueId: string) => void;
 }
 
 const BreakdownRow: React.FC<{ label: string; formula: string; value: string }> = ({
@@ -63,6 +67,8 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
   explanation,
   onClose,
   onOpenFullDetail,
+  onLabelEvent,
+  onOpenHeatmap,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -150,6 +156,28 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
               {explanation.srcIp} → {explanation.assetName}:{explanation.dstPort} ·{' '}
               {formatTimestamp(explanation.timestamp)}
             </div>
+            {(onLabelEvent || onOpenHeatmap) && (
+              <div className="flex flex-wrap gap-1.5">
+                {onLabelEvent && (
+                  <>
+                    <button type="button" onClick={() => onLabelEvent(explanation.eventId, 'GOLD')}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700">
+                      정탐 확정 (GOLD)
+                    </button>
+                    <button type="button" onClick={() => onLabelEvent(explanation.eventId, 'BENIGN')}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                      오탐 처리 (BENIGN)
+                    </button>
+                  </>
+                )}
+                {onOpenHeatmap && (
+                  <button type="button" onClick={() => onOpenHeatmap(explanation.attackId)}
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
+                    히트맵 {explanation.attackId} 보기
+                  </button>
+                )}
+              </div>
+            )}
           </section>
 
           {/* 점수 분해 */}

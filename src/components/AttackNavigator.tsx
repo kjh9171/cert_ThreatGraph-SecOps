@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Download,
   Sparkles,
@@ -63,6 +63,14 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
   const [batchFilter, setBatchFilter] = useState<string>('all');
   const [periodStartFilter, setPeriodStartFilter] = useState<string>('');
   const [periodEndFilter, setPeriodEndFilter] = useState<string>('');
+
+  // 딥링크: XAI 드로어에서 세션 스토리지에 지정한 기법을 마운트 시 선택
+  useEffect(() => {
+    const target = sessionStorage.getItem('highlightTechnique');
+    if (!target) return;
+    sessionStorage.removeItem('highlightTechnique');
+    if (techniques.some((t) => t.id === target)) setSelectedTechId(target);
+  }, [techniques]);
 
   const filteredEvents = useMemo(() => {
     const startMs = periodStartFilter ? Date.parse(periodStartFilter) : NaN;

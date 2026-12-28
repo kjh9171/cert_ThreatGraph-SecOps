@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Eye, Filter } from 'lucide-react';
 import type { EnrichedSecurityEvent, RiskEngineConfig } from '../types/security';
 import { specEventRisk, type RiskEngineContext } from '../lib/risk-engine';
@@ -22,14 +22,25 @@ const PERIODS: Array<{ label: string; hours: number }> = [
   { label: '30일', hours: 720 },
 ];
 
-/** 위협 상세 분석 (#3 /analysis/[attackType]) */
+/** 위협 상세 분석 (#3 /analysis/[attackType]) — 기간·검색조건을 URL 쿼리와 동기화해 링크 공유 가능 */
 export const ThreatAnalysisView: React.FC<Props> = ({ events, attackType, riskCtx, onOpenXai, onOpenDetection }) => {
-  const [hours, setHours] = useState(168);
+  const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const [hours, setHours] = useState(() => parseHours(initialParams.get('range')?.replace('h', ''), 168));
   const [searchOpen, setSearchOpen] = useState(false);
-  const [srcIp, setSrcIp] = useState('');
-  const [dstIp, setDstIp] = useState('');
-  const [uri, setUri] = useState('');
-  const [statusCode, setStatusCode] = useState('');
+  const [srcIp, setSrcIp] = useState(() => initialParams.get('src') ?? '');
+  const [dstIp, setDstIp] = useState(() => initialParams.get('dst') ?? '');
+  const [uri, setUri] = useState(() => initialParams.get('uri') ?? '');
+  const [statusCode, setStatusCode] = useState(() => initialParams.get('status') ?? '');
+
+  useEffect(() => {
+    const params = new URLSearchParams();
+    params.set('range', `${hours}h`);
+    if (srcIp) params.set('src', srcIp);
+    if (dstIp) params.set('dst', dstIp);
+    if (uri) params.set('uri', uri);
+    if (statusCode) params.set('status', statusCode);
+    window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+  }, [hours, srcIp, dstIp, uri, statusCode]);
 
   const reset = () => { setSrcIp(''); setDstIp(''); setUri(''); setStatusCode(''); setHours(168); };
 
