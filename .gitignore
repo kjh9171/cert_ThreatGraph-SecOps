@@ -9,3 +9,4 @@ coverage/
 
 # 배포/원본 아카이브
 *.zip
+.vercel

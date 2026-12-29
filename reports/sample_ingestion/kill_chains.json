@@ -1,0 +1,35 @@
+{
+  "generatedAt": "2026-12-28T17:25:12.939Z",
+  "windowMinutes": 30,
+  "incidents": [
+    {
+      "id": "KC-8FB236E7F546",
+      "titleKo": "연쇄 공격 체인 감지 (2단계 전술 연계)",
+      "assetId": "asset-ip-10-0-0-10",
+      "assetName": "10.0.0.10",
+      "sourceIp": "198.51.100.20",
+      "stages": [
+        {
+          "tacticId": "TA0002",
+          "tacticNameKo": "실행",
+          "attackId": "T1059.007",
+          "capecId": "CAPEC-63",
+          "eventId": "EVT-DA8FE54E",
+          "timestamp": "2026-12-08T01:10:00Z"
+        },
+        {
+          "tacticId": "TA0007",
+          "tacticNameKo": "탐색",
+          "attackId": "T1083",
+          "capecId": "CAPEC-126",
+          "eventId": "EVT-22E9C984",
+          "timestamp": "2026-12-08T01:15:00Z"
+        }
+      ],
+      "compositeScore": 96,
+      "severity": "critical",
+      "status": "Active",
+      "recommendedActionKo": "즉시 공격 IP(198.51.100.20) Egress/Ingress 차단, 관련 자격 증명 회전 및 영향 자산(10.0.0.10) 격리 검토가 필요합니다."
+    }
+  ]
+}

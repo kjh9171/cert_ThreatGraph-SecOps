@@ -1,4 +1,4 @@
-# cert_ThreatGraph-SecOps 통합 재설계 및 지식 DB 구현 프롬프트
+# ThreatGraph SecOps 통합 재설계 및 지식 DB 구현 프롬프트
 
 > 아래 프롬프트를 `https://github.com/kjh9171/cert_ThreatGraph-SecOps.git` 저장소를 연
 > Cursor 또는 Claude Code에 그대로 입력하세요. 현재 배포본
