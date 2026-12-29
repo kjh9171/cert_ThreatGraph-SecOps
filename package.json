@@ -16,7 +16,8 @@
     "lint": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "sync:attack": "tsx scripts/sync-attack-catalog.ts",
-    "check:attack": "tsx scripts/check-attack-ids.ts"
+    "check:attack": "tsx scripts/check-attack-ids.ts",
+    "e2e:verdict": "tsx scripts/e2e_verdict_worker.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

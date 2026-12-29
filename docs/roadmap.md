@@ -28,7 +28,7 @@
 
 | 순위 | 항목 | 유형 | 근거·공수 |
 | --- | --- | --- | --- |
-| 1 | **P3 워커 실모델 e2e** — Strata 정지 → LM Studio 모델 단독 로드 → `LLM_VERDICT_ENDPOINT` 지정 → dev 서버 재시작 → 폴링 e2e 검증 | 사용자 액션 필요(단일 엔진 원칙) | 0.5일. 현재 코드 경로는 테스트(가상 서버)까지만 검증 |
+| 1 | **P3 워커 실모델 e2e** — 턴키 준비 완료(`npm run e2e:verdict`). 실모델 실행만 엔진 전환 후 가능: ①Strata 언로드 ②`lms load <qwen3.8 코더>` ③`npm run e2e:verdict`. 배선은 `--mock` 9/9 검증 | 사용자 액션 필요(단일 엔진 원칙) | `scripts/e2e_verdict_worker.ts` — 엔진 가드레일 사전점검(미로드/이중로드 자동 중단), spawn 서버 고립(임시 DEV_DATA_DIR·포트 3211·DATABASE_URL 빈값 선점), heuristic→worker 전이+지연+LLM 대체 검증 |
 | 2 | **표본 로그 정답셋 구축** — 정상·공격 각 200건 이상으로 오탐률·미탐률 측정 | 사업(출시 전 필수) | 조사서 §5. 세일즈 materials의 근거 데이터 |
 | 3 | **잠재 고객 인터뷰 5~10곳** — 사용 로그 형식·지불 의향 | 사업 | 조사서 §5 |
 | 4 | P4 스파이크 후속 검증 4건 — 프로덕션 규모 성능, Timescale Cloud 관리형 특이사항, Neon→Timescale 데이터 복사 리허설, Better Auth 코어 테이블 리허설 | 기술 | `docs/spikes/P4-timescaledb.md` §6. 이관 발동 시 선행 |
