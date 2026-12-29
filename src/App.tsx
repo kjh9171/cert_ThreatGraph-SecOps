@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -94,6 +94,7 @@ import { maskSensitive, planGoldBatchPromotion, sha256Hex, buildStixBundle, type
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
 import { canUseSimulation } from './lib/simulationMode';
+import { SAMPLE_LOG_SETS, interleaveSampleEvents } from './lib/sampleLogLibrary';
 import { SecOpsDashboard } from './components/SecOpsDashboard';
 const IngestionStatusView = lazy(() =>
   import('./components/IngestionStatusView').then((m) => ({ default: m.IngestionStatusView }))
@@ -440,10 +441,64 @@ export default function App() {
   // (아래 이벤트/라벨 지속성 효과의 simulationActive 가드 참조). 종료 시 실제
   // 저장 데이터로 재수화한다. 데모 모드는 상시 시드라 토글 자체가 없다.
   const [simulationActive, setSimulationActive] = useState(false);
+  // 포맷별 샘플 스트림 공개 현황 (sourceType → 수신/전체 건수) + 공개 대기 큐.
+  const [sampleStats, setSampleStats] = useState<Record<string, { received: number; total: number }>>({});
+  const sampleQueueRef = useRef<Array<{ event: AnalyzedEvent; batchSummary: LogCollectionBatch | null }>>([]);
   const canSimulate = canUseSimulation(DEMO_MODE, isAdmin);
+
+  // [운영 시뮬레이션] 포맷별 샘플 로그를 실제 분석 API로 분석해 공개 큐에 적재한다.
+  // 포맷 1개 실패가 전체 주입을 막지 않으며, 큐가 비면 시드 이벤트만으로 동작한다.
+  const injectSimulationSamples = async (): Promise<void> => {
+    const perSetEvents: AnalyzedEvent[][] = [];
+    const perSetBatches: Array<LogCollectionBatch | null> = [];
+    for (const set of SAMPLE_LOG_SETS) {
+      let events: AnalyzedEvent[] = [];
+      let batch: LogCollectionBatch | null = null;
+      try {
+        const resp = await fetch('/api/analyze-logs', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            rawLogs: set.lines.map((line) => line.text).join('\n'),
+            sourceType: set.sourceType,
+            collectionMode: 'batch-upload',
+            fileFormat: set.format,
+            batchName: `시뮬레이션 샘플 · ${set.labelKo}`,
+          }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            events?: AnalyzedEvent[];
+            batchSummary?: LogCollectionBatch;
+          };
+          events = Array.isArray(data.events) ? data.events : [];
+          batch = data.batchSummary ?? null;
+        }
+      } catch {
+        // 개별 포맷 실패는 무시한다 — 나머지 포맷 주입은 계속 진행한다.
+      }
+      perSetEvents.push(events);
+      perSetBatches.push(batch);
+    }
+    const queue = interleaveSampleEvents(perSetEvents, perSetBatches);
+    sampleQueueRef.current = queue;
+    const totals: Record<string, { received: number; total: number }> = {};
+    for (const item of queue) {
+      const key = item.event.sourceType || 'unknown';
+      const cur = totals[key] ?? { received: 0, total: 0 };
+      cur.total += 1;
+      totals[key] = cur;
+    }
+    setSampleStats(totals);
+    if (queue.length === 0) {
+      notify('샘플 로그 분석 결과가 없습니다. 서버 연결을 확인하세요.');
+    }
+  };
   const handleToggleSimulation = () => {
     if (simulationActive) {
       setSimulationActive(false);
+      sampleQueueRef.current = [];
+      setSampleStats({});
       setEvents([]);
       setBatches([]);
       setCollectors([]);
@@ -465,7 +520,31 @@ export default function App() {
     setAppUsers(MOCK_USERS);
     setSimulationActive(true);
     notify('시뮬레이션 데이터를 불러왔습니다. 실제 운영 데이터가 아닙니다.');
+    // 포맷별 샘플 로그를 실제 파이프라인으로 분석해 실시간 스트림으로 공개한다.
+    void injectSimulationSamples();
   };
+
+  // [운영 시뮬레이션] 분석 완료된 샘플 이벤트를 1.1초 간격으로 공개한다(실시간 흐름 연출).
+  useEffect(() => {
+    if (!simulationActive) return;
+    const timer = setInterval(() => {
+      const item = sampleQueueRef.current.shift();
+      if (!item) return;
+      setEvents((prev) =>
+        prev.some((e) => e.id === item.event.id) ? prev : [...prev, item.event]
+      );
+      if (item.batchSummary) {
+        const batch = item.batchSummary;
+        setBatches((prev) => (prev.some((b) => b.id === batch.id) ? prev : [batch, ...prev]));
+      }
+      const key = item.event.sourceType || 'unknown';
+      setSampleStats((prev) => {
+        const cur = prev[key] ?? { received: 0, total: 0 };
+        return { ...prev, [key]: { received: cur.received + 1, total: cur.total } };
+      });
+    }, 1100);
+    return () => clearInterval(timer);
+  }, [simulationActive]);
 
   // [F07+F08] 세션 복원 + 테넌트 스코프 데이터 하이드레이션.
   // 로그인 후 새로고침하면 서버에 저장된 이벤트/라벨을 다시 불러온다("새로고침
@@ -1767,6 +1846,8 @@ export default function App() {
               range={globalRange}
               rangeLabel={RANGE_LABEL[globalRange]}
               pipelineStatus={effectivePipelineStatus}
+              simulationActive={simulationActive}
+              sampleStats={sampleStats}
               onToggleCollector={(id, enabled) => { setCollectors((prev) => prev.map((c) => (c.id === id ? { ...c, enabled } : c))); notify(enabled ? '수집기를 재개했습니다.' : '수집기를 일시정지했습니다.'); }}
               onNavigateToConfig={() => navigateTo('log-collection')}
               notify={notify}

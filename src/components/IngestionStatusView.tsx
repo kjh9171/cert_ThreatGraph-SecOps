@@ -26,6 +26,9 @@ interface Props {
   rangeLabel: string;
   /** 서버 파이프라인 상태(프로덕션 API 또는 데모 합성) — 없으면 상태 카드가 빈 안내를 표시 */
   pipelineStatus?: PipelineStatusResponse | null;
+  /** [운영 시뮬레이션] 실시간 샘플 스트림 카드 표시 여부 + 포맷별 수신 현황 */
+  simulationActive?: boolean;
+  sampleStats?: Record<string, { received: number; total: number }> | null;
   onToggleCollector: (id: string, enabled: boolean) => void;
   onNavigateToConfig: () => void;
   /** 파싱 설정 저장 (전역 스토어·감사로그에 전파) */
@@ -104,6 +107,8 @@ export const IngestionStatusView: React.FC<Props> = ({
   range,
   rangeLabel,
   pipelineStatus = null,
+  simulationActive = false,
+  sampleStats = null,
   onToggleCollector,
   onNavigateToConfig,
   onUpdateCollectorConfig,
@@ -207,6 +212,34 @@ export const IngestionStatusView: React.FC<Props> = ({
           </div>
         )}
       </Card>
+
+      {simulationActive && sampleStats ? (
+        <Card
+          title="실시간 샘플 스트림 (포맷별 주입 현황)"
+          desc="포맷별 샘플 로그가 실제 분석 파이프라인을 거쳐 실시간으로 주입됩니다. 네트워크 패킷(NetFlow/Zeek)·WAF·FW·SIEM·서버·DB·K8s·클라우드 포맷을 포함합니다."
+        >
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {Object.entries(sampleStats)
+              .sort((a, b) => b[1].total - a[1].total)
+              .map(([sourceType, stats]) => {
+                const pct = stats.total > 0 ? Math.round((stats.received / stats.total) * 100) : 0;
+                return (
+                  <div key={sourceType} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-200">{sourceType}</span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        {stats.received}/{stats.total}건
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded bg-slate-100 dark:bg-slate-800">
+                      <div className="h-full rounded bg-emerald-500" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </Card>
+      ) : null}
 
       <Card title="수집기 상태" desc="HTTP · SMTP · WAF · FW 수집기 활성/일시정지" right={
         <button type="button" onClick={onNavigateToConfig} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">로그 수집 설정으로</button>
