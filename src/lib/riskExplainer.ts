@@ -12,7 +12,13 @@
 // [G7] 서버(server/app.ts v1 API)에서도 reachable하다 — Vercel 서버리스 ESM
 // 해석 요건상 상대 import는 .ts 확장을 명시해야 한다(P6 감사 테스트 참조).
 import type { EnrichedSecurityEvent } from '../types/security.ts';
-import { computeEventRisk, type EventRiskBreakdown, type EventRiskOptions } from './riskScore.ts';
+import {
+  computeEventRisk,
+  resolveRiskLevel,
+  RISK_LEVEL_META,
+  type EventRiskBreakdown,
+  type EventRiskOptions,
+} from './riskScore.ts';
 
 export interface KeywordAttribution {
   token: string;
@@ -318,17 +324,12 @@ function buildRecommendedActions(
   return actions;
 }
 
-/** [G6] 개별 기여도 점수 → 판정 등급 기준 임계값(내림차순 우선 매칭). */
-const VERDICT_LEVELS: ReadonlyArray<{ min: number; verdict: string; labelKo: string }> = [
-  { min: 12, verdict: 'CRITICAL', labelKo: '고위험' },
-  { min: 6, verdict: 'HIGH', labelKo: '높음' },
-  { min: 2, verdict: 'MEDIUM', labelKo: '중간' },
-  { min: Number.NEGATIVE_INFINITY, verdict: 'LOW', labelKo: '낮음' },
-];
-
 /**
  * [G6] LLM 판정 근거 문장 생성 — 결정론적(동일 입력 → 동일 출력).
- * 운영 환경에서는 SHAP/LIME 워커 산출물(xai_explanations.verdict)로 대체한다.
+ * 판정 등급은 드로어 배지와 단일 소스(resolveRiskLevel/RISK_LEVEL_META: 80/60/30
+ * 밴드)를 공유해 라벨 충돌(예: 배지 CAUTION + 판정 CRITICAL)을 구조적으로
+ * 차단한다. 운영 환경에서는 SHAP/LIME 워커 산출물(xai_explanations.verdict)로
+ * 대체한다.
  */
 function buildLlmVerdict(
   breakdown: EventRiskBreakdown,
@@ -336,8 +337,8 @@ function buildLlmVerdict(
   highlightCount: number,
   topTokens: string
 ): string {
-  const level = VERDICT_LEVELS.find((candidate) => breakdown.eventScore >= candidate.min)
-    ?? VERDICT_LEVELS[VERDICT_LEVELS.length - 1];
+  const level = resolveRiskLevel(breakdown.eventScore);
+  const meta = RISK_LEVEL_META[level];
   const evidence = [
     highlightCount > 0
       ? `${familyLabel(family)} 서명 ${highlightCount}개 매칭${topTokens ? `(${topTokens})` : ''}`
@@ -349,7 +350,7 @@ function buildLlmVerdict(
     `자산 가중 ×${breakdown.assetMultiplier.toFixed(2)}`,
     `시간 감쇠 ×${breakdown.timeDecay.toFixed(3)}`,
   ].join(', ');
-  return `자동 판정: ${level.labelKo}(${level.verdict}) — ${evidence}. 최종 개별 기여도 ${breakdown.eventScore.toFixed(1)}점.`;
+  return `자동 판정: ${meta.labelKo}(${level}) — ${evidence}. 최종 개별 기여도 ${breakdown.eventScore.toFixed(1)}점.`;
 }
 
 export function buildRiskExplanation(

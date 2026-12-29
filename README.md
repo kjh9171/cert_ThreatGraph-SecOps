@@ -340,22 +340,22 @@ Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.
   "source": { "source_type": "WAF", "device_category": "단일 보안장비", "connector_id": null },
   "network": { "src_ip": "203.0.113.10", "dst_ip": "10.0.0.5", "dst_port": 443 },
   "risk": {
-    "base_score": 21.25,          // 기본 점수 S_attack
+    "base_score": 30.0,           // 기본 점수 S_attack
     "confidence": 0.95,           // AI 신뢰도 0~1
-    "status_multiplier": 3.3,     // 응답코드 유효성 M_status
-    "asset_multiplier": 1.2,      // 자산 중요도 M_asset (0.8~1.5 클램프)
+    "status_multiplier": 1.0,     // 응답코드 유효성 M_status
+    "asset_multiplier": 1.4,      // 자산 중요도 M_asset (0.8~1.5 클램프)
     "time_decay": 0.9885,         // 시간 감쇠 e^(-λΔt), 반감기 6시간
-    "final_event_score": 38.02,   // 최종 개별 기여도 E_i
+    "final_event_score": 39.44,   // 최종 개별 기여도 E_i (배율 곱)
     "suppressed": false           // 억제 여부(조직 집계 제외)
   },
   "xai": {
     "summary_text": "…",
-    "llm_verdict": "자동 판정: 고위험(CRITICAL) — …",  // 판정 근거 문장
+    "llm_verdict": "자동 판정: 주의(CAUTION) — …",  // 판정 근거 문장(등급은 배지와 동일 소스)
     "raw_payload": "…",          // PII 마스킹 완료 원본
     "highlights": [ { "token": "OR", "score": 0.42, "start": 31, "end": 33 } ],
     "charts": {
       "keyword_importance": { "labels": ["…"], "values": [0.42] },
-      "score_factors": { "labels": ["…"], "values": [21.25] }
+      "score_factors": { "labels": ["…"], "values": [30.0] }
     }
   },
   "kill_chain": {                 // 성립한 체인이 없으면 null
