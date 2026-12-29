@@ -31,6 +31,13 @@ interface OrgRiskScoreCardProps {
   };
   /** 산출 근거 드로어 열기 (지정 시에만 버튼 노출) */
   onExplain?: () => void;
+  /**
+   * [G2] 글로벌 기간 제어 — 지정 시 내부 상태를 무시하고 이 값을 사용한다.
+   * App의 글로벌 바(24h/7d/전체, URL ?range= 동기화)가 단일 진실 공급원이 된다.
+   */
+  windowHours?: number | null;
+  /** [G2] 기간 버튼/CTA 클릭 시 상위(글로벌 바)로 변경을 알린다. 미지정 시 내부 상태 사용. */
+  onWindowHoursChange?: (hours: number | null) => void;
 }
 
 const WINDOWS: Array<{ label: string; hours: number | null }> = [
@@ -49,9 +56,21 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
   saturationK,
   engine,
   onExplain,
+  windowHours: controlledWindowHours,
+  onWindowHoursChange,
 }) => {
-  const [windowHours, setWindowHours] = useState<number | null>(168);
+  const [internalWindowHours, setInternalWindowHours] = useState<number | null>(168);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // [G2] 글로벌 제어가 우선 — windowHours prop이 지정되면 내부 상태를 무시한다.
+  const windowHours = controlledWindowHours !== undefined ? controlledWindowHours : internalWindowHours;
+  const setWindowHours = (hours: number | null) => {
+    if (onWindowHoursChange) {
+      onWindowHoursChange(hours);
+      return;
+    }
+    setInternalWindowHours(hours);
+  };
 
   const result = useMemo(
     () =>

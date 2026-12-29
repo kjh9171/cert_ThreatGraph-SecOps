@@ -80,7 +80,7 @@ const DataLabelingKBView = lazy(() =>
 );
 import { ContactInquiryModal } from './components/ContactInquiryModal';
 import { ServiceGuideModal } from './components/ServiceGuideModal';
-import { maskSensitive, planGoldBatchPromotion, sha256Hex, type GoldBatchCandidate } from './lib/kbEngine';
+import { maskSensitive, planGoldBatchPromotion, sha256Hex, buildStixBundle, type GoldBatchCandidate } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
 import { SecOpsDashboard } from './components/SecOpsDashboard';
@@ -104,6 +104,7 @@ import { XaiEvidenceDrawer } from './components/XaiEvidenceDrawer';
 import { enrichEvents } from './lib/eventEnrichment';
 import { buildRiskExplanation } from './lib/riskExplainer';
 import { applyOverrides, specOrgRiskScore } from './lib/risk-engine';
+import { RISK_LEVEL_META } from './lib/riskScore';
 import { MOCK_API_KEYS, MOCK_ASSETS, MOCK_AUDIT_LOGS, MOCK_USERS } from './lib/mock-data';
 import {
   ASSET_CRITICALITY_MAX,
@@ -221,6 +222,26 @@ function routePath(section: ActiveSection, param?: string): string {
   return param ? `/${SECTION_PATH[section]}/${encodeURIComponent(param)}` : `/${SECTION_PATH[section]}`;
 }
 
+// [G1] 글로벌 기간 선택기 — 상단 바 세그먼트(24h/7d/전체)와 URL ?range=가
+// 단일 상태를 공유한다. 조직 Risk Score/KPI/대시보드 카드가 모두 이 값을 참조한다.
+type GlobalRange = '24h' | '7d' | 'all';
+
+const RANGE_OPTIONS: ReadonlyArray<{ id: GlobalRange; label: string; hours: number | null }> = [
+  { id: '24h', label: '24h', hours: 24 },
+  { id: '7d', label: '7d', hours: 168 },
+  { id: 'all', label: '전체', hours: null },
+];
+
+const RANGE_HOURS: Record<GlobalRange, number | null> = { '24h': 24, '7d': 168, all: null };
+
+const RANGE_LABEL: Record<GlobalRange, string> = { '24h': '최근 24시간', '7d': '최근 7일', all: '전체 기간' };
+
+/** URL ?range= 파싱 — 허용값이 아니거나 없으면 기본값 '7d'로 정규화한다. */
+function parseRangeFromUrl(): GlobalRange {
+  const value = new URLSearchParams(window.location.search).get('range');
+  return value === '24h' || value === '7d' || value === 'all' ? value : '7d';
+}
+
 // [P0] 전역 상수(0.8~1.5) 기반 클램프 — M_asset 단일 소스 원칙.
 const clampAssetWeight = (weight: number): number =>
   Math.max(
@@ -275,6 +296,8 @@ export default function App() {
       : {}
   );
   const [activeFilter, setActiveFilter] = useState<SecOpsContextFilter>({});
+  // [G1] 글로벌 기간 상태 — URL ?range=에서 초기화되며 setGlobalRange가 역방향 동기화.
+  const [globalRange, setGlobalRangeState] = useState<GlobalRange>(() => parseRangeFromUrl());
 
   const notify = (message: string) => setToast({ type: 'success', message });
   const addAudit = (action: string, target: string, beforeValue: string, afterValue: string) => {
@@ -291,15 +314,29 @@ export default function App() {
     setActiveSection(route.section);
     setAnalysisType(route.analysisType);
     setDetailId(route.detailId);
+    // [G1] 브라우저 뒤로가기/앞으로가기 시 ?range=도 상태에 동기화한다.
+    setGlobalRangeState(parseRangeFromUrl());
   };
 
+  /** [G1] 글로벌 기간 변경 — 상태 갱신 + URL ?range= 동기화(다른 쿼리 파라미터는 보존). */
+  const setGlobalRange = (range: GlobalRange) => {
+    setGlobalRangeState(range);
+    const url = new URL(window.location.href);
+    url.searchParams.set('range', range);
+    window.history.replaceState(null, '', `${url.pathname}${url.search}`);
+  };
+
+  /** [G1] 이동 URL에 현재 ?range=를 보존한다 — 메뉴 전환 시 기간 필터가 초기화되지 않도록. */
+  const withRangeParam = (path: string): string =>
+    globalRange === 'all' ? path : `${path}${path.includes('?') ? '&' : '?'}range=${globalRange}`;
+
   const navigateTo = (section: ActiveSection, param?: string) => {
-    window.history.pushState(null, '', routePath(section, param));
+    window.history.pushState(null, '', withRangeParam(routePath(section, param)));
     applyRoute();
   };
 
   const openDetection = (id: string) => {
-    window.history.pushState(null, '', `/detections/${encodeURIComponent(id)}`);
+    window.history.pushState(null, '', withRangeParam(`/detections/${encodeURIComponent(id)}`));
     applyRoute();
   };
 
@@ -836,10 +873,12 @@ export default function App() {
     setDetectionOverrides((p) => ({ ...p, [id]: { ...p[id], ...patch } }));
   };
 
+  // [G2] 조직 Risk Score는 글로벌 기간 필터(24h/7d/전체)를 반영한다.
   const platformOrg = useMemo(
-    () => specOrgRiskScore(platformEvents, { ...riskCtx, windowHours: 168 }),
-    [platformEvents, riskCtx]
+    () => specOrgRiskScore(platformEvents, { ...riskCtx, windowHours: RANGE_HOURS[globalRange] }),
+    [platformEvents, riskCtx, globalRange]
   );
+  const platformLevelMeta = RISK_LEVEL_META[platformOrg.level];
 
   const handleSaveRiskConfig = (cfg: RiskEngineConfig) => {
     addAudit('RISK_CONFIG_UPDATE', 'risk-engine', `K=${riskConfig.saturationK},반감기=${riskConfig.halfLifeHours}h`, `K=${cfg.saturationK},반감기=${cfg.halfLifeHours}h`);
@@ -862,6 +901,8 @@ export default function App() {
     if (filter.cweId) params.set('cwe', filter.cweId);
     if (filter.capecId) params.set('capec', filter.capecId);
     if (filter.srcIp) params.set('src', filter.srcIp);
+    // [G1] 기간 필터 보존 — 딥링크 이동 시에도 글로벌 ?range=가 유지된다.
+    if (globalRange !== 'all') params.set('range', globalRange);
     const query = params.toString();
     window.history.pushState(null, '', query ? `${basePath}?${query}` : basePath);
     applyRoute();
@@ -883,6 +924,38 @@ export default function App() {
       setEvents((prev) =>
         prev.map((e) => (e.id === id ? { ...e, suppressedAsNoise: !e.suppressedAsNoise, suppressionReason: !e.suppressedAsNoise ? '운영자 수동 억제 (킬체인 관제)' : undefined } : e))
       );
+    }
+  };
+
+  /**
+   * [G5] STIX 번들 클립보드 복사 — kbEngine.buildStixBundle(결정론적 UUID)을
+   * 재사용한다. 지식 DB에 없는 이벤트는 페이로드 해시를 즉시 계산해 레코드를
+   * 합성한 뒤 번들을 만든다. BENIGN(오탐) 이벤트는 indicator를 생성하지 않는다.
+   */
+  const handleCopyStix = async (eventId: string) => {
+    try {
+      let record = kbRecords.find((item) => item.recordId === eventId);
+      if (!record) {
+        const event = platformEvents.find((item) => item.id === eventId);
+        if (!event) throw new Error('이벤트를 찾을 수 없습니다.');
+        record = {
+          recordId: event.id,
+          tenantId: 'default',
+          payloadHash: await sha256Hex(event.rawLogMasked),
+          rawMasked: event.rawLogMasked,
+          labelStatus: event.labelStatus === 'BENIGN' ? 'BENIGN' : 'GOLD',
+          attackId: event.attackId,
+          capecId: event.capecId,
+          cweId: event.cweId,
+          confidence: event.confidence,
+          ingestedAt: new Date().toISOString(),
+        };
+      }
+      const bundle = buildStixBundle([record], record.tenantId);
+      await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2));
+      notify(`${eventId}의 STIX 번들을 클립보드에 복사했습니다.`);
+    } catch (err) {
+      setToast({ type: 'error', message: (err as Error).message || 'STIX 복사에 실패했습니다.' });
     }
   };
 
@@ -1102,6 +1175,40 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* [G1] 글로벌 기간 선택기(24h/7d/전체) — URL ?range=와 동기화.
+                모바일(sm 미만)에서는 숨기고, 대시보드 OrgRiskScoreCard의 기간
+                버튼이 동일 글로벌 상태를 제어한다. */}
+            <div
+              className="hidden sm:flex items-center rounded-lg border border-slate-200 p-0.5 dark:border-slate-700"
+              role="group"
+              aria-label="조회 기간"
+            >
+              {RANGE_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setGlobalRange(option.id)}
+                  aria-pressed={globalRange === option.id}
+                  className={`rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                    globalRange === option.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            {/* [G1] 조직 Risk Score 칩 — 점수 + 등급 라벨(예: 68.4 (경계)).
+                클릭 시 대시보드(산출 근거 카드)로 이동한다. */}
+            <button
+              type="button"
+              onClick={() => navigateTo('dashboard')}
+              title={`조직 Risk Score (${RANGE_LABEL[globalRange]}) · 이벤트 ${platformOrg.eventCount}건 반영 · burst ×${platformOrg.burstMultiplier.toFixed(2)}`}
+              className={`hidden md:inline-flex items-center rounded-lg border px-2 py-1.5 text-xs font-semibold font-mono tabular-nums transition-colors ${platformLevelMeta.badgeClass}`}
+            >
+              {platformOrg.score.toFixed(1)} ({platformLevelMeta.labelKo})
+            </button>
             {DEMO_MODE && (
               <span
                 className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
@@ -1314,18 +1421,26 @@ export default function App() {
 
           {/* Top 4-Column KPI Strip (single elevation, hairline grid, tabular numerals) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
+            {/* [G3] KPI ① 조직 Risk Score — 선택 기간 전체 이벤트의 포화 집계(100×(1-e^-R/K)).
+                글로벌 기간 필터(?range=)와 동기화되며 등급 라벨을 함께 표시한다. */}
             <div className="p-4 space-y-1">
-              <div className="text-xs text-slate-500 dark:text-slate-400">활성 킬체인 경보</div>
+              <div
+                className="cursor-help text-xs text-slate-500 dark:text-slate-400"
+                title="조직 Risk Score(포화 집계): R=Σ(이벤트 기여도×burst 배율) 후 100×(1-e^-R/K) 정규화. 상단 글로벌 기간 필터(?range=)와 동기화됩니다."
+              >
+                조직 Risk Score (포화 집계) ⓘ
+              </div>
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-semibold font-mono tabular-nums text-red-700 dark:text-red-400">
-                  {metrics.killChainCount}건
+                <span className={`text-2xl font-semibold font-mono tabular-nums ${platformLevelMeta.textClass}`}>
+                  {platformOrg.score.toFixed(1)}
                 </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  / 억제 노이즈 {metrics.suppressedCount}건
+                <span className="text-xs text-slate-500 dark:text-slate-400">/ 100</span>
+                <span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${platformLevelMeta.badgeClass}`}>
+                  {platformLevelMeta.labelKo}
                 </span>
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                단일 이벤트 억제 · 연쇄 체인만 경보
+              <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {RANGE_LABEL[globalRange]} · {platformOrg.eventCount}건 반영 · burst ×{platformOrg.burstMultiplier.toFixed(2)}
               </div>
             </div>
 
@@ -1343,11 +1458,12 @@ export default function App() {
                 <span className="text-xs font-mono text-slate-500 dark:text-slate-400">/ 100</span>
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
+                활성 킬체인 {metrics.killChainCount}건 · 억제 노이즈 {metrics.suppressedCount}건 ·{' '}
                 <span
                   className="cursor-help"
                   title="Kill Chain 화면의 위협 최대 compositeScore. Organizations Risk Score(0~100)와 독립입니다."
                 >
-                  킬체인 최대 compositeScore · Organizations Risk Score와 무관
+                  킬체인 최대 compositeScore
                 </span>
               </div>
             </div>
@@ -1420,6 +1536,10 @@ export default function App() {
               onOpenXai={setGlobalXaiId}
               onOpenDetection={openDetection}
               onOpenAnalysisIp={(srcIp) => navigateWithFilter('analysis', { srcIp })}
+              globalWindowHours={RANGE_HOURS[globalRange]}
+              onGlobalWindowHoursChange={(hours) =>
+                setGlobalRange(hours === 24 ? '24h' : hours === 168 ? '7d' : 'all')
+              }
             />
           ) : activeSection === 'ingestion' ? (
             <IngestionStatusView
@@ -1631,6 +1751,9 @@ export default function App() {
           setGlobalXaiId(null);
           navigateTo('navigator');
         }}
+        onToggleSuppress={toggleSuppress}
+        suppressed={Boolean(globalXaiId && detectionOverrides[globalXaiId]?.suppressed)}
+        onCopyStix={handleCopyStix}
       />
     </div>
   );

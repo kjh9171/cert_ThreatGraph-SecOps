@@ -18,6 +18,10 @@ interface Props {
   onOpenDetection: (id: string) => void;
   /** 의심 IP 클릭 → 해당 IP로 필터링된 위협 상세 분석으로 이동 */
   onOpenAnalysisIp?: (srcIp: string) => void;
+  /** [G2] 글로벌 기간(시간, null=전체) — 지정 시 대시보드 집계/카드가 이 값을 사용 */
+  globalWindowHours?: number | null;
+  /** [G2] 기간 변경 콜백 — 지정 시 OrgRiskScoreCard의 기간 버튼이 글로벌 바와 동기화 */
+  onGlobalWindowHoursChange?: (hours: number | null) => void;
 }
 
 export const SecOpsDashboard: React.FC<Props> = ({
@@ -29,6 +33,8 @@ export const SecOpsDashboard: React.FC<Props> = ({
   onOpenXai,
   onOpenDetection,
   onOpenAnalysisIp,
+  globalWindowHours,
+  onGlobalWindowHoursChange,
 }) => {
   const [explainOpen, setExplainOpen] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
@@ -47,7 +53,9 @@ export const SecOpsDashboard: React.FC<Props> = ({
   }, [autoRefresh]);
 
   const ctx: RiskEngineContext = useMemo(() => ({ ...riskCtx, now: new Date(nowMs) }), [riskCtx, nowMs]);
-  const org = useMemo(() => specOrgRiskScore(events, { ...ctx, windowHours: 168 }), [events, ctx]);
+  // [G2] 글로벌 기간이 지정되면 대시보드 상단 배지·카드가 동일한 기간으로 집계된다.
+  const dashboardWindowHours = globalWindowHours !== undefined ? globalWindowHours : 168;
+  const org = useMemo(() => specOrgRiskScore(events, { ...ctx, windowHours: dashboardWindowHours }), [events, ctx, dashboardWindowHours]);
   const levelMeta = RISK_LEVEL_META[org.level];
 
   // [F06 일관성] 대시보드의 모든 집계 지표가 위험도 엔진과 동일한 제외 기준을
@@ -200,6 +208,8 @@ export const SecOpsDashboard: React.FC<Props> = ({
         events={events}
         saturationK={riskConfig.saturationK}
         onExplain={() => setExplainOpen(true)}
+        windowHours={globalWindowHours}
+        onWindowHoursChange={onGlobalWindowHoursChange}
         engine={{
           halfLifeHours: riskConfig.halfLifeHours,
           baseScores: riskConfig.baseScores,

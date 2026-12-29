@@ -1,12 +1,14 @@
-import { ATTACK_TECHNIQUES, CAPEC_PATTERNS } from '../data/knowledgeBase';
+// [G7] 서버(server/app.ts v1 API)에서도 reachable하다 — Vercel 서버리스 ESM
+// 해석 요건상 상대 import는 .ts 확장을 명시해야 한다(P6 감사 테스트 참조).
+import { ATTACK_TECHNIQUES, CAPEC_PATTERNS } from '../data/knowledgeBase.ts';
 import type {
   AnalyzedEvent,
   AssetConfig,
   EnrichedSecurityEvent,
   LabelStatus,
-} from '../types/security';
-import { maskSensitive } from './kbEngine';
-import { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN } from './validation';
+} from '../types/security.ts';
+import { maskSensitive } from './kbEngine.ts';
+import { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN } from './validation.ts';
 
 const KNOWN_PORTS = new Set([22, 53, 80, 389, 443, 445, 3000, 5432, 6443, 8080, 8443, 10250]);
 

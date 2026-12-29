@@ -9,8 +9,10 @@
  * 운영 환경에서는 SHAP/LIME 워커의 `xai_explanations.keywords` 결과를
  * 동일 스키마(score/start/end)로 대체 끼워 넣으면 된다.
  */
-import type { EnrichedSecurityEvent } from '../types/security';
-import { computeEventRisk, type EventRiskBreakdown, type EventRiskOptions } from './riskScore';
+// [G7] 서버(server/app.ts v1 API)에서도 reachable하다 — Vercel 서버리스 ESM
+// 해석 요건상 상대 import는 .ts 확장을 명시해야 한다(P6 감사 테스트 참조).
+import type { EnrichedSecurityEvent } from '../types/security.ts';
+import { computeEventRisk, type EventRiskBreakdown, type EventRiskOptions } from './riskScore.ts';
 
 export interface KeywordAttribution {
   token: string;
@@ -228,6 +230,13 @@ export interface RiskExplanation {
   family: ThreatFamily;
   /** 자연어 판정 요약 */
   summaryText: string;
+  /**
+   * [G6] LLM 판정 근거 문장 — 판정 등급(CRITICAL/HIGH/MEDIUM/LOW)과 근거
+   * (서명 매칭·신뢰도·응답코드·자산 가중·감쇠)를 한 문장으로 요약한다.
+   * 결정론적 휴리스틱으로 생성하며, 운영 환경에서는 SHAP/LIME 워커의
+   * `xai_explanations.verdict` 산출물을 동일 스키마로 대체한다.
+   */
+  llmVerdict: string;
   breakdown: EventRiskBreakdown;
   /** XSS 안전 렌더링용 원본(마스크드) 페이로드 */
   payload: string;
@@ -309,6 +318,40 @@ function buildRecommendedActions(
   return actions;
 }
 
+/** [G6] 개별 기여도 점수 → 판정 등급 기준 임계값(내림차순 우선 매칭). */
+const VERDICT_LEVELS: ReadonlyArray<{ min: number; verdict: string; labelKo: string }> = [
+  { min: 12, verdict: 'CRITICAL', labelKo: '고위험' },
+  { min: 6, verdict: 'HIGH', labelKo: '높음' },
+  { min: 2, verdict: 'MEDIUM', labelKo: '중간' },
+  { min: Number.NEGATIVE_INFINITY, verdict: 'LOW', labelKo: '낮음' },
+];
+
+/**
+ * [G6] LLM 판정 근거 문장 생성 — 결정론적(동일 입력 → 동일 출력).
+ * 운영 환경에서는 SHAP/LIME 워커 산출물(xai_explanations.verdict)로 대체한다.
+ */
+function buildLlmVerdict(
+  breakdown: EventRiskBreakdown,
+  family: ThreatFamily,
+  highlightCount: number,
+  topTokens: string
+): string {
+  const level = VERDICT_LEVELS.find((candidate) => breakdown.eventScore >= candidate.min)
+    ?? VERDICT_LEVELS[VERDICT_LEVELS.length - 1];
+  const evidence = [
+    highlightCount > 0
+      ? `${familyLabel(family)} 서명 ${highlightCount}개 매칭${topTokens ? `(${topTokens})` : ''}`
+      : '행동 패턴 이상 징후(서명 미매칭)',
+    `신뢰도 ${Math.round(breakdown.confidence * 100)}%`,
+    breakdown.statusCode !== null
+      ? `HTTP ${breakdown.statusCode} 응답 유효성 반영`
+      : '응답코드 미확인(중립 가중)',
+    `자산 가중 ×${breakdown.assetMultiplier.toFixed(2)}`,
+    `시간 감쇠 ×${breakdown.timeDecay.toFixed(3)}`,
+  ].join(', ');
+  return `자동 판정: ${level.labelKo}(${level.verdict}) — ${evidence}. 최종 개별 기여도 ${breakdown.eventScore.toFixed(1)}점.`;
+}
+
 export function buildRiskExplanation(
   event: EnrichedSecurityEvent,
   now: Date = new Date(),
@@ -368,6 +411,7 @@ export function buildRiskExplanation(
     timestamp: event.timestamp,
     family,
     summaryText,
+    llmVerdict: buildLlmVerdict(breakdown, family, highlights.length, topTokens),
     breakdown,
     payload: event.rawLogMasked,
     highlights,

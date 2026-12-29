@@ -1,4 +1,4 @@
-import type { CustomKnowledgeRecord } from '../types/security';
+import type { CustomKnowledgeRecord } from '../types/security.ts';
 
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const RRN_PATTERN = /(?<!\d)\d{6}[- ]?[1-4]\d{6}(?!\d)/g;

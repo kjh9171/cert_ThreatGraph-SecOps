@@ -424,3 +424,96 @@ export interface NotificationConfig {
   telegramChatId: string;
   llmEndpoint: string;
 }
+
+// ---------------------------------------------------------------------------
+// [G7] 통합 이벤트 데이터 계약 — GET /api/v1/detections/{id}
+// 외부 통합/BFF 전환용 단일 JSON 스키마. 서버(server/app.ts)가 persistStore의
+// AnalyzedEvent payload를 프론트엔드와 동일한 점수 엔진(riskScore.ts /
+// riskExplainer.ts)으로 조립해 반환한다. 필드명은 REST 관례를 따라 snake_case.
+// ---------------------------------------------------------------------------
+
+export interface DetectionV1Risk {
+  /** 기본 점수 S_attack(baseSeverity × 2.5, 패밀리 매핑 시 클램프) */
+  base_score: number;
+  /** AI 신뢰도(0~1) */
+  confidence: number;
+  /** 응답코드 유효성 가중치 M_status */
+  status_multiplier: number;
+  /** 자산 중요도 가중치 M_asset(0.8~1.5 클램프) */
+  asset_multiplier: number;
+  /** 시간 감쇠 e^(-λΔt), 반감기 6시간 */
+  time_decay: number;
+  /** 최종 개별 기여도 E_i = base×confidence×status×asset×decay */
+  final_event_score: number;
+  /** 운영자/노이즈 억제 여부 — 조직 Risk Score 집계에서 제외됨 */
+  suppressed: boolean;
+}
+
+export interface DetectionV1Xai {
+  /** 자연어 판정 요약 */
+  summary_text: string;
+  /** LLM 판정 근거 문장(등급 + 근거) */
+  llm_verdict: string;
+  /** XSS 안전 렌더링용 원본(PII 마스킹 완료) 페이로드 */
+  raw_payload: string;
+  /** 키워드 중요도(위치 좌표 포함) */
+  highlights: Array<{ token: string; score: number; start: number; end: number }>;
+  charts: {
+    keyword_importance: { labels: string[]; values: number[] };
+    score_factors: { labels: string[]; values: number[] };
+  };
+}
+
+export interface DetectionV1KillChainStage {
+  event_id: string;
+  tactic_id: string;
+  attack_id: string;
+  capec_id: string;
+  timestamp: string;
+}
+
+export interface DetectionV1KillChain {
+  kill_chain_id: string;
+  title_ko: string;
+  composite_score: number;
+  severity: string;
+  stages: DetectionV1KillChainStage[];
+}
+
+export interface DetectionV1Ontology {
+  /** 전술 이름(한글) — 미매핑 시 tacticId 원본 */
+  tactic: string;
+  technique_id: string;
+  capec_id: string;
+  cwe_id: string;
+  /** CWE 약점에 연결된 CVE 식별자(지식 DB 기준) */
+  cve_ids: string[];
+}
+
+export interface DetectionV1Contract {
+  detection_id: string;
+  tenant_id: string;
+  timestamp: string;
+  source: {
+    source_type: string;
+    device_category: string;
+    connector_id: string | null;
+  };
+  network: {
+    src_ip: string;
+    dst_ip: string | null;
+    dst_port: number;
+  };
+  risk: DetectionV1Risk;
+  xai: DetectionV1Xai;
+  /** 이 이벤트가 속한 킬체인 — 성립한 체인이 없으면 null */
+  kill_chain: DetectionV1KillChain | null;
+  ontology: DetectionV1Ontology;
+  labeling: {
+    status: string;
+    /** 판정 근거 문장(xai.llm_verdict와 동일 산출물) */
+    verdict: string;
+    /** 테넌트 내 동일 CWE 약점 이벤트 수(지식 DB RAG 유사도 프록시) */
+    rag_similar_count: number;
+  };
+}

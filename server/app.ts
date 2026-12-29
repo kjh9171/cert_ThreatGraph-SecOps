@@ -7,12 +7,15 @@ import {
   CAPEC_PATTERNS,
   CWE_WEAKNESSES,
   SIGMA_RULES,
+  computeKillChains,
   inferHeterogeneousSource,
 } from '../src/data/knowledgeBase.ts';
 import { assetIdFromNetwork, extractNetworkTuple } from '../src/lib/logParsing.ts';
 import type {
   AnalyzedEvent,
+  AssetConfig,
   ContactInquiry,
+  DetectionV1Contract,
   DeviceCategory,
   InquiryType,
   LogCollectionBatch,
@@ -21,6 +24,7 @@ import type {
   ThreatModelItem,
   ThreatModelResult,
 } from '../src/types/security.ts';
+import { DEFAULT_RISK_ENGINE_CONFIG } from '../src/types/security.ts';
 import { maskPII, maskPIIStrict, PIIMaskingError } from './utils/piiMasker.ts';
 import {
   formatInquiryMessage,
@@ -28,7 +32,15 @@ import {
 } from './services/telegramNotifier.ts';
 // [F06] 결정론적 상관분석/점수 엔진은 프론트엔드(src/lib)와 단일 소스를 공유한다.
 import { stableHashHex } from '../src/lib/killChain.ts';
-import { computeIngestionEventScore } from '../src/lib/riskScore.ts';
+import {
+  ASSET_CRITICALITY_MAX,
+  ASSET_CRITICALITY_MIN,
+  computeEventRisk,
+  computeIngestionEventScore,
+} from '../src/lib/riskScore.ts';
+// [G7] v1 계약 API — 프론트엔드와 동일한 이벤트 강화/설명 엔진을 재사용한다.
+import { toEnrichedEvent } from '../src/lib/eventEnrichment.ts';
+import { buildRiskExplanation } from '../src/lib/riskExplainer.ts';
 // [F07] 인증/인가 — 테넌트 ID는 검증된 세션에서만 도출한다.
 import {
   getBetterAuth,
@@ -513,6 +525,167 @@ export function buildLocalMappingCandidates(techniqueId: string): {
  * - 로컬 실행: server.ts 에서 Vite(개발) 또는 dist 정적 서빙(프로덕션)과 결합
  * - Vercel: api/index.ts 가 이 앱을 Serverless Function 으로 그대로 내보냄
  */
+// =========================================================================
+// [G7] 통합 이벤트 데이터 계약 — GET /api/v1/detections/:id 조립 로직.
+// persistStore에 저장된 AnalyzedEvent payload를 프론트엔드와 동일한 단일
+// 점수/설명 엔진(eventEnrichment → riskScore → riskExplainer)으로 분석해
+// DetectionV1Contract(단일 JSON)로 변환한다. 수식은 DEFAULT_RISK_ENGINE_CONFIG
+// (K=120, 반감기 6h, baseScores)를 기준으로 프론트엔드와 항상 일치한다.
+// =========================================================================
+
+/** persistStore payload가 AnalyzedEvent 스키마를 만족하는지 경계 검증한다. */
+function isAnalyzedEventPayload(value: unknown): value is AnalyzedEvent {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Partial<AnalyzedEvent>;
+  return (
+    typeof candidate.id === 'string' &&
+    candidate.id.length > 0 &&
+    typeof candidate.timestamp === 'string' &&
+    typeof candidate.sourceIp === 'string' &&
+    typeof candidate.rawLog === 'string' &&
+    typeof candidate.attackId === 'string'
+  );
+}
+
+/** AnalyzedEvent 목록에서 자산을 도출한다 — App의 visibleAssets 로직의 서버 미러. */
+function collectServerAssets(analyzed: AnalyzedEvent[]): AssetConfig[] {
+  const byId = new Map<string, AssetConfig>();
+  for (const event of analyzed) {
+    if (!event.assetId || event.assetId === 'asset-unknown') continue;
+    const existing = byId.get(event.assetId);
+    const port = event.dstPort ?? existing?.ports[0] ?? 0;
+    const ports = new Set<number>(existing?.ports ?? []);
+    if (port) ports.add(port);
+    byId.set(event.assetId, {
+      assetId: event.assetId,
+      name: event.targetAssetName || existing?.name || event.dstIp || event.assetId,
+      tier: existing?.tier ?? 'Internal Service',
+      // 자산 중요도 오버라이드는 클라이언트 설정(설정 탭)에만 있다 — 서버는
+      // 중립 1.0으로 두고 toEnrichedEvent의 0.8~1.5 전역 클램프를 타게 한다.
+      criticalityWeight: 1,
+      ports: Array.from(ports).sort((a, b) => a - b),
+      techStack: [],
+      ownerTeam: existing?.ownerTeam ?? '로그에서 도출',
+    });
+  }
+  return Array.from(byId.values());
+}
+
+/**
+ * DetectionV1Contract을 조립한다(외부 노출 없이 결정론적 — 테스트 대상).
+ *
+ * @param tenantId 검증된 세션에서 도출된 테넌트 ID
+ * @param payload 조회 대상 이벤트의 AnalyzedEvent payload
+ * @param storedPayloads 테넌트 전체 저장 payload(킬체인/RAG 프록시 집계용)
+ */
+export function buildDetectionContract(
+  tenantId: string,
+  payload: AnalyzedEvent,
+  storedPayloads: unknown[]
+): DetectionV1Contract {
+  const now = new Date();
+  const analyzed = storedPayloads.filter(isAnalyzedEventPayload);
+  const assets = collectServerAssets(analyzed);
+  const enriched = toEnrichedEvent(payload, assets, {});
+
+  // 프론트엔드(App의 globalExplanation)와 동일한 엔진 옵션.
+  const riskOptions = {
+    halfLifeHours: DEFAULT_RISK_ENGINE_CONFIG.halfLifeHours,
+    baseScores: DEFAULT_RISK_ENGINE_CONFIG.baseScores,
+    assetClampMin: ASSET_CRITICALITY_MIN,
+    assetClampMax: ASSET_CRITICALITY_MAX,
+  };
+  const breakdown = computeEventRisk(enriched, now, riskOptions);
+  const explanation = buildRiskExplanation(enriched, now, riskOptions);
+
+  // 킬체인: 이 이벤트를 포함하는 연쇄 체인 검색(성립 조건: 서로 다른 전술 2단계 이상).
+  const incidents = computeKillChains(analyzed, {
+    windowMinutes: DEFAULT_RISK_ENGINE_CONFIG.killChainWindowMinutes,
+  });
+  const incident =
+    incidents.find((chain) => chain.stages.some((stage) => stage.eventId === payload.id)) ?? null;
+
+  // 온톨로지: 전술 한글 이름 + CWE 약점 → CVE 매핑(knowledgeBase 단일 소스).
+  const tactic = ATTACK_TACTICS.find((t) => t.id === enriched.tacticId);
+  const cwe = CWE_WEAKNESSES.find((w) => w.id === enriched.cweId);
+
+  // RAG 유사도 프록시: 테넌트 내 동일 CWE 약점의 다른 이벤트 수.
+  // (실제 벡터 RAG는 목표 아키텍처 이관 시 xai_explanations/kb 인덱스로 대체)
+  const ragSimilarCount =
+    enriched.cweId && enriched.cweId !== 'UNKNOWN'
+      ? analyzed.filter((e) => e.id !== payload.id && e.cweId === enriched.cweId).length
+      : 0;
+
+  const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
+
+  return {
+    detection_id: payload.id,
+    tenant_id: tenantId,
+    timestamp: enriched.timestamp,
+    source: {
+      source_type: payload.sourceType,
+      device_category: payload.deviceCategory,
+      connector_id: payload.connectorId ?? null,
+    },
+    network: {
+      src_ip: enriched.srcIp,
+      dst_ip: payload.dstIp ?? null,
+      dst_port: enriched.dstPort,
+    },
+    risk: {
+      base_score: round4(breakdown.baseScore),
+      confidence: round4(breakdown.confidence),
+      status_multiplier: breakdown.statusMultiplier,
+      asset_multiplier: round4(breakdown.assetMultiplier),
+      time_decay: round4(breakdown.timeDecay),
+      final_event_score: round4(breakdown.eventScore),
+      suppressed: Boolean(payload.suppressedAsNoise),
+    },
+    xai: {
+      summary_text: explanation.summaryText,
+      llm_verdict: explanation.llmVerdict,
+      raw_payload: explanation.payload,
+      highlights: explanation.highlights.map((keyword) => ({
+        token: keyword.token,
+        score: keyword.score,
+        start: keyword.start,
+        end: keyword.end,
+      })),
+      charts: {
+        keyword_importance: explanation.charts.keywordImportance,
+        score_factors: explanation.charts.scoreFactors,
+      },
+    },
+    kill_chain: incident
+      ? {
+          kill_chain_id: incident.id,
+          title_ko: incident.titleKo,
+          composite_score: incident.compositeScore,
+          severity: incident.severity,
+          stages: incident.stages.map((stage) => ({
+            event_id: stage.eventId,
+            tactic_id: stage.tacticId,
+            attack_id: stage.attackId,
+            capec_id: stage.capecId,
+            timestamp: stage.timestamp,
+          })),
+        }
+      : null,
+    ontology: {
+      tactic: tactic?.nameKo ?? enriched.tacticId,
+      technique_id: enriched.attackId,
+      capec_id: enriched.capecId,
+      cwe_id: enriched.cweId,
+      cve_ids: cwe?.cveIds ?? [],
+    },
+    labeling: {
+      status: enriched.labelStatus,
+      verdict: explanation.llmVerdict,
+      rag_similar_count: ragSimilarCount,
+    },
+  };
+}
+
 export function createApiApp(): Express {
   const app = express();
 
@@ -1805,6 +1978,44 @@ ${capecCatalog}
     } catch (err) {
       console.error('[persist/labels] 저장 실패:', err);
       res.status(500).json({ error: '라벨을 저장하지 못했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [G7] 통합 이벤트 데이터 계약 — GET /api/v1/detections/:id
+  // 외부 통합/BFF 전환용 진입점. requireAuth() 게이트가 /api/* 전체를 커버하며
+  // (PUBLIC_PATH_PREFIXES에 /api/v1 미포함), 테넌트 ID는 검증된 세션에서
+  // 도출된다(tenantIdOf) — 교차 테넌트 조회는 구조적으로 불가능하며, 미존재/타
+  // 테넌트 ID는 existence 열거를 막기 위해 동일하게 404를 반환한다.
+  // =========================================================================
+  app.get('/api/v1/detections/:id', async (req, res) => {
+    const detectionId = req.params.id;
+    if (typeof detectionId !== 'string' || detectionId.length === 0 || detectionId.length > 128) {
+      res.status(400).json({ error: 'detection id는 1~128자 문자열이어야 합니다.' });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      const stored = await getPersistStore().loadEvents(tenantId);
+      const found = stored.find((entry) => entry.id === detectionId);
+      if (!found) {
+        res.status(404).json({ error: '탐지 이벤트를 찾을 수 없습니다.' });
+        return;
+      }
+      if (!isAnalyzedEventPayload(found.payload)) {
+        res.status(422).json({ error: '저장된 이벤트 페이로드가 계약 스키마와 일치하지 않습니다.' });
+        return;
+      }
+      res.json(
+        buildDetectionContract(
+          tenantId,
+          found.payload,
+          stored.map((entry) => entry.payload)
+        )
+      );
+    } catch (err) {
+      console.error('[v1/detections] 조회 실패:', err);
+      res.status(500).json({ error: '이벤트를 불러오지 못했습니다.' });
     }
   });
 

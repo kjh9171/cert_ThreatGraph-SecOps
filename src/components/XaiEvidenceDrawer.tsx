@@ -5,7 +5,7 @@
  * XSS 안전 페이로드 하이라이트, 키워드/기여도 차트, 권고 조치 체크리스트를 표시한다.
  */
 import React, { useEffect } from 'react';
-import { CheckCircle2, ListChecks, ShieldAlert, X } from 'lucide-react';
+import { BrainCircuit, CheckCircle2, Copy, ListChecks, ShieldAlert, X } from 'lucide-react';
 import type { RiskExplanation } from '../lib/riskExplainer';
 import { familyLabel } from '../lib/riskExplainer';
 import { RISK_LEVEL_META, resolveRiskLevel } from '../lib/riskScore';
@@ -23,6 +23,12 @@ interface XaiEvidenceDrawerProps {
   onLabelEvent?: (eventId: string, label: 'GOLD' | 'BENIGN') => void;
   /** ATT&CK 히트맵에서 해당 기법으로 이동 */
   onOpenHeatmap?: (techniqueId: string) => void;
+  /** [G4] 오탐 억제 토글(억제 ↔ 억제 해제) — 지정 시에만 버튼 노출 */
+  onToggleSuppress?: (eventId: string) => void;
+  /** [G4] 현재 억제 상태 — 버튼 라벨(오탐 억제/억제 해제) 분리에 사용 */
+  suppressed?: boolean;
+  /** [G5] STIX 번들 클립보드 복사 — 지정 시에만 버튼 노출 */
+  onCopyStix?: (eventId: string) => void;
 }
 
 const BreakdownRow: React.FC<{ label: string; formula: string; value: string }> = ({
@@ -70,6 +76,9 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
   onOpenFullDetail,
   onLabelEvent,
   onOpenHeatmap,
+  onToggleSuppress,
+  suppressed,
+  onCopyStix,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -153,11 +162,21 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
             <p className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-xs leading-relaxed text-slate-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-slate-300">
               {explanation.summaryText}
             </p>
+            {/* [G6] LLM 판정 근거 — 등급 + 근거 문장(결정론적 산출, SHAP/LIME 워커 대체 지점) */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <BrainCircuit className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
+                LLM 판정 근거 (Verdict)
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {explanation.llmVerdict}
+              </p>
+            </div>
             <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
               {explanation.srcIp} → {explanation.assetName}:{explanation.dstPort} ·{' '}
               {formatTimestamp(explanation.timestamp)}
             </div>
-            {(onLabelEvent || onOpenHeatmap) && (
+            {(onLabelEvent || onOpenHeatmap || onToggleSuppress || onCopyStix) && (
               <div className="flex flex-wrap gap-1.5">
                 {onLabelEvent && (
                   <>
@@ -170,6 +189,32 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
                       오탐 처리 (BENIGN)
                     </button>
                   </>
+                )}
+                {/* [G4] 오탐 억제 토글 — 조직 Risk Score 집계에서 제외(복구는 되돌리기) */}
+                {onToggleSuppress && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSuppress(explanation.eventId)}
+                    aria-pressed={Boolean(suppressed)}
+                    className={
+                      suppressed
+                        ? 'rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                        : 'rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }
+                  >
+                    {suppressed ? '억제 해제' : '오탐 억제'}
+                  </button>
+                )}
+                {/* [G5] STIX 번들 복사 — kbEngine.buildStixBundle 산출물을 클립보드에 기록 */}
+                {onCopyStix && (
+                  <button
+                    type="button"
+                    onClick={() => onCopyStix(explanation.eventId)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Copy className="h-3 w-3" />
+                    STIX 복사
+                  </button>
                 )}
                 {onOpenHeatmap && (
                   <button type="button" onClick={() => onOpenHeatmap(explanation.attackId)}
