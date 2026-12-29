@@ -199,6 +199,17 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 ├── docs/
 │   └── spikes/
 │       └── P4-timescaledb.md     # TimescaleDB 이관 스파이크 리포트 (검증 22/22)
+├── eval/
+│   └── ground-truth.jsonl        # 정답셋 — 공격 259 / 정상 204 (463엔트리)
+├── reports/
+│   └── eval/
+│       └── baseline-*.json       # 평가 베이스라인 (타임스탬프 리포트는 git 제외)
+├── scripts/
+│   ├── generate_ground_truth.ts  # 정답셋 결정론적 생성기 (엔진 패턴 미러링+자기검증)
+│   ├── eval_ground_truth.ts      # 정답셋 평가 하네스 (고립 spawn, 엔트리당 1콜)
+│   └── e2e_verdict_worker.ts     # P3 LLM 판정 워커 실모델 e2e 턴키
+├── tests/
+│   └── ground-truth.test.ts      # 정답셋 무결성 테스트 (스키마·건수·판정 미러)
 ├── src/
 │   ├── App.tsx                   # 셸: 사이드바 내비게이션, KPI 스트립, 다크 모드
 │   ├── main.tsx
@@ -667,7 +678,36 @@ vercel --prod   # 프로덕션 배포
 
 ---
 
-## 11. 로드맵
+## 11. 정답셋 평가 하네스
+
+오탐률·미탐률을 결정론적으로 측정하는 평가 파이프라인이다. 외부 LLM 없이
+**엔진의 Sigma/휴리스틱 패턴 테이블을 그대로 재사용**하므로 결과가 재현 가능하다.
+
+### 구성
+
+| 요소 | 경로 | 설명 |
+| --- | --- | --- |
+| 정답셋 | `eval/ground-truth.jsonl` | 공격 259 / 정상 204 = 463엔트리 (id·format·rawLog·label·expectedAttackId·acceptableAttackIds·sigmaRuleId) |
+| 생성기 | `npm run gt:generate` | 시드 49엔트리 유지 + 26개 패밀리로 414건 결정론적 생성. 엔진 패턴과 동일 테이블로 자기검증(의도≠예측이면 미쓰기), 멱등(2회 실행 동일 출력) |
+| 평가 하네스 | `npm run eval` | 고립 spawn 서버(포트 3212·DATABASE_URL 빈값 선점·GEMINI 키 제거·임시 DEV_DATA_DIR)에서 엔트리당 1콜 `POST /api/analyze-logs` → 결정론적 판정 비교 |
+| 무결성 테스트 | `tests/ground-truth.test.ts` | 스키마·건수(각 200+)·id/rawLog 고유성·maskPIIStrict 통과·엔진 미러 판정·sigmaRuleId 메타데이터 일치 (5건) |
+| 베이스라인 | `reports/eval/baseline-2026-12-29-expanded.json` | 463엔트리 전수 TP 259/TN 204, 오답 0, 원문 드리프트 0 |
+
+### 측정 지표
+
+탐지 재현율(recall)·기법 정확도·미탐률(miss rate)·오탐률(false positive rate)·
+정밀도(precision)·엄격 정확도. 현재 베이스라인 전 지표 1(100%)·오류 0.
+
+### 한계
+
+- 생성셋은 규칙 파생이므로 파이프라인 정상성(순서 우선순위·회귀 가드) 검증용이다.
+  실전 오탐·미탐 측정은 실로그 기반 후속 워크스트림에서 진행.
+- rate limit: 기본 `API_RATE_LIMIT_MAX=200`/60s이 463엔트리 연속 호출을 막으므로
+  `API_RATE_LIMIT_MAX=5000 npm run eval`로 실행한다(로컬 spawn 서버 전용).
+
+---
+
+## 12. 로드맵
 
 - [ ] 실시간 스트림 수집 커넥터 (Kafka / Kinesis / Pub/Sub)
 - [ ] Sigma 룰 자동 생성·튜닝 및 룰 저장소
@@ -678,6 +718,6 @@ vercel --prod   # 프로덕션 배포
 
 ---
 
-## 12. 라이선스
+## 13. 라이선스
 
 내부/비공개 프로젝트 (`private: true`). 별도 라이선스 정책은 저장소 소유자와 협의.

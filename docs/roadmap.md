@@ -1,6 +1,6 @@
 # ThreatGraph SecOps — 완료 매트릭스와 다음 단계 (PM 상태 문서)
 
-> 갱신: 2026-12-29 · 기준: `main` HEAD `e8f5944` · 검증: lint 0에러 · build 성공 · 테스트 127/127 · CI green · 프로덕션 배포 Ready
+> 갱신: 2026-12-29 · 기준: `main` HEAD `6465bb3`(+docs) · 검증: lint 0에러 · build 성공 · 테스트 132/132 · CI green · 프로덕션 배포 Ready
 
 ## 0. Phase 1 — 6단계 데이터 흐름 가시화 (2026-12-29 완료)
 
@@ -45,13 +45,15 @@
 | `85523cd` | P3 실모델 e2e 턴키 — `npm run e2e:verdict`(엔진 가드레일 사전점검 + spawn 고립 + `--mock` 9/9) |
 | `ba9cf7d` | 정답셋 평가 하네스 — 시드 49엔트리(공격 40/정상 9) + 고립 spawn 평가 + 베이스라인 49/49(오탐률 0·미탐률 0), `npm run eval` |
 | `e8f5944` | Phase 1 데이터 흐름 가시화 — 파이프라인 상태 바(6 스테이지) + SOAR 승인 실행 API 3종 + AI Copilot 패널(결정론적 추천·Q&A) + 감사 로그 재사용 기록 + 테스트 21건(127/127) |
+| `2b98713` | HEURISTIC_ATTACK_RULES 규칙표 모듈 추출 — 생성기/테스트가 엔진 패턴표를 단일 소스로 재사용(동작 무변경) |
+| `6465bb3` | 정답셋 결정론적 생성기 — 공격 259/정상 204(463엔트리, 각 200+ 달성) + 무결성 테스트 5건(132/132) + 베이스라인 전 지표 1(오탐 0·미탐 0·드리프트 0) |
 
 ## 3. 다음 단계 백로그 (우선순위)
 
 | 순위 | 항목 | 유형 | 근거·공수 |
 | --- | --- | --- | --- |
 | 1 | **P3 워커 실모델 e2e** — 턴키 준비 완료(`npm run e2e:verdict`). 실모델 실행만 엔진 전환 후 가능: ①Strata 언로드 ②`lms load <qwen3.8 코더>` ③`npm run e2e:verdict`. 배선은 `--mock` 9/9 검증 | 사용자 액션 필요(단일 엔진 원칙) | `scripts/e2e_verdict_worker.ts` — 엔진 가드레일 사전점검(미로드/이중로드 자동 중단), spawn 서버 고립(임시 DEV_DATA_DIR·포트 3211·DATABASE_URL 빈값 선점), heuristic→worker 전이+지연+LLM 대체 검증 |
-| 2 | **표본 로그 정답셋 구축** — 하네스 완료: `npm run eval`(49엔트리=공격 40/정상 9, 베이스라인 TP 40·TN 9, 오탐률 0·미탐률 0). **남은 일: 정상·공격 각 200건 이상 확장** — 시드셋은 규칙 파생(순환)이라 파이프라인 정상성 검증용, 실전 오탐·미탐 측정은 실로그 확장 후 | 사업(출시 전 필수) | 조사서 §5. 세일즈 materials의 근거 데이터 |
+| 2 | ~~**표본 로그 정답셋 구축**~~ **완료** `6465bb3` — `npm run gt:generate`(결정론적 생성·엔진 자기검증·멱등)로 공격 259/정상 204(463엔트리, 각 200+), 무결성 테스트 5건(132/132), 베이스라인 전 지표 1·드리프트 0(`reports/eval/baseline-2026-12-29-expanded.json`). **잔여(별도 워크스트림): 실로그 기반 진성 오탐·미탐 측정** — 생성셋은 규칙 파생이라 파이프라인 정상성 검증용 | 사업(출시 전 필수) | 조사서 §5. 세일즈 materials의 근거 데이터 |
 | 3 | **잠재 고객 인터뷰 5~10곳** — 사용 로그 형식·지불 의향 | 사업 | 조사서 §5 |
 | 4 | **Phase 2 — Copilot LLM 대화형 + SOAR 실커넥터** — ①로컬 LLM 라우팅으로 Q&A를 대화형 확장(환각 가드: 근거 이벤트 ID 인용 강제) ②block_ip/isolate_subnet 실반영(방화벽 API/클라우드 SG) ③실행 이력 웹훅 | 기술 | Phase 1(`e8f5944`)이 게이트·기록·UI 기반 완성 — 커넥터만 배선하면 됨. 단일 엔진 원칙 준수(Strata 종료 후 LM Studio) |
 | 5 | P4 스파이크 후속 검증 4건 — 프로덕션 규모 성능, Timescale Cloud 관리형 특이사항, Neon→Timescale 데이터 복사 리허설, Better Auth 코어 테이블 리허설 | 기술 | `docs/spikes/P4-timescaledb.md` §6. 이관 발동 시 선행 |
@@ -65,4 +67,4 @@
 - **로컬 dev 서버**: `tsx server.ts`는 파일 감시가 없으므로 서버 코드 변경 후 수동 재시작 필요.
 - **커밋 규율**: `git add -A`는 작업 트리의 사용자 파일을 혼입할 수 있음(선례: `a7b88e8` 디자인 PNG) — 스테이징은 명시적 파일 지정 우선, 커밋 전 `git status` 확인.
 - **CI**: GitHub Actions `verify` 잡(lint+build+test) — 푸시 후 `gh run watch <id> --exit-status`로 감시, Vercel은 main 푸시 시 자동 프로덕션 배포.
-- **정답셋 평가 하네스**: `npm run eval` — 고립 spawn 서버(포트 3212·DATABASE_URL 빈값 선점·GEMINI 키 제거·임시 DEV_DATA_DIR)에서 엔트리당 1콜 `POST /api/analyze-logs` → 결정론적 휴리스틱+Sigma 베이스라인 측정. 지표: 탐지 재현율·기법 정확도·미탐률·오탐률·정밀도·엄격 정확도. 베이스라인(2026-12-29) 49/49 정답(`reports/eval/baseline-2026-12-29.json`) — 시드셋(`eval/ground-truth.jsonl`)은 규칙 파생으로 파이프라인 정상성(Sigma>휴리스틱 우선, first-match-wins)·F03/F04 회귀 가드 검증용이며, 실정밀도 측정은 200건 확장에 의존. 타임스탬프 리포트(`reports/eval/eval-*.json`)는 git 제외.
+- **정답셋 평가 하네스**: `npm run gt:generate` — 시드 49엔트리 유지 + 26개 패밀리(공격 16·정상 10)로 결정론적 생성(엔진 패턴 테이블 미러링, 의도≠예측 시 미쓰기, 멱등). `npm run eval` — 고립 spawn 서버(포트 3212·DATABASE_URL 빈값 선점·GEMINI 키 제거·임시 DEV_DATA_DIR)에서 엔트리당 1콜 `POST /api/analyze-logs` → 결정론적 휴리스틱+Sigma 베이스라인 측정. 지표: 탐지 재현율·기법 정확도·미탐률·오탐률·정밀도·엄격 정확도. rate limit 대응: `API_RATE_LIMIT_MAX=5000 npm run eval`. 베이스라인(2026-12-29 확장) 463엔트리 전 지표 1(공격 259/정상 204, 오답 0·드리프트 0, `reports/eval/baseline-2026-12-29-expanded.json`). 생성셋은 규칙 파생으로 파이프라인 정상성(Sigma>휴리스틱 우선, first-match-wins)·F03/F04 회귀 가드 검증용이며, 실정밀도 측정은 실로그 기반 후속 워크스트림에서 진행. 타임스탬프 리포트(`reports/eval/eval-*.json`)는 git 제외.
