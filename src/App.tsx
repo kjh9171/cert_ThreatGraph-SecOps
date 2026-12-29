@@ -80,7 +80,7 @@ const DataLabelingKBView = lazy(() =>
 );
 import { ContactInquiryModal } from './components/ContactInquiryModal';
 import { ServiceGuideModal } from './components/ServiceGuideModal';
-import { maskSensitive, sha256Hex } from './lib/kbEngine';
+import { maskSensitive, planGoldBatchPromotion, sha256Hex, type GoldBatchCandidate } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
 import { SecOpsDashboard } from './components/SecOpsDashboard';
@@ -661,6 +661,57 @@ export default function App() {
       type: 'success',
       message: `${eventId}을 Gold로 확정하고 지식 DB에 적재했습니다. (${assetName})`,
     });
+  };
+
+  /**
+   * 검수 큐에서 선택한 이벤트들을 GOLD로 일괄 확정한다.
+   * planGoldBatchPromotion이 PII 마스킹 → 정규화 중복 키(기존 레코드 + 배치 내) 판별 →
+   * 신규 적재 레코드 생성까지 담당하고, App은 상태 반영·감사 로그·토스트만 담당한다.
+   */
+  const handlePromoteGoldBatch = async (eventIds: string[]) => {
+    if (eventIds.length === 0) return;
+    const candidates: GoldBatchCandidate[] = [];
+    for (const id of eventIds) {
+      const event = events.find((item) => item.id === id);
+      if (!event) continue;
+      candidates.push({
+        eventId: event.id,
+        rawLog: event.rawLog,
+        attackId: event.attackId,
+        capecId: event.capecId,
+        cweId: event.cweId,
+        confidence: event.confidence,
+      });
+    }
+    if (candidates.length === 0) {
+      setToast({ type: 'error', message: '선택한 이벤트를 찾을 수 없습니다.' });
+      return;
+    }
+    try {
+      const plan = await planGoldBatchPromotion(kbRecords, candidates);
+      if (plan.records.length > 0) {
+        setKbRecords((prev) => [...plan.records, ...prev]);
+      }
+      setLabelOverrides((prev) => {
+        const next = { ...prev };
+        for (const record of plan.records) {
+          next[record.recordId] = 'GOLD';
+        }
+        return next;
+      });
+      addAudit(
+        'GOLD_BATCH_PROMOTE',
+        `${candidates.length}건 선택`,
+        `지식 DB ${kbRecords.length}건`,
+        `신규 ${plan.newCount}건 적재 · 중복 ${plan.duplicateCount}건 제거`
+      );
+      setToast({
+        type: 'success',
+        message: `Gold 확정: 신규 ${plan.newCount}건 적재 · 중복 ${plan.duplicateCount}건 제거`,
+      });
+    } catch (err) {
+      setToast({ type: 'error', message: (err as Error).message });
+    }
   };
 
   // 신규 6개 메뉴용 플랫폼 이벤트: 실제 업로드 데이터 우선, 없으면 목업 시드(18건)
@@ -1373,6 +1424,11 @@ export default function App() {
               labelOverrides={labelOverrides}
               onPromoteGold={handlePromoteGold}
               onNavigateToLabeling={() => navigateTo('data-labeling')}
+              onOpenHeatmap={(techniqueId) => {
+                // AttackNavigator는 sessionStorage의 highlightTechnique를 소비한다(XAI 드로어와 동일 패턴).
+                sessionStorage.setItem('highlightTechnique', techniqueId);
+                navigateTo('navigator');
+              }}
               onSeedSampleEvents={DEMO_MODE ? handleSeedSampleEvents : undefined}
               engine={{
                 saturationK: riskConfig.saturationK,
@@ -1392,6 +1448,7 @@ export default function App() {
               onUpdateAssetWeight={handleUpdateAssetWeight}
               onSetLabel={handleSetLabel}
               onPromoteGold={handlePromoteGold}
+              onPromoteGoldBatch={handlePromoteGoldBatch}
             />
           )}
 

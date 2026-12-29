@@ -25,6 +25,7 @@ import {
   LOG_FILE_ACCEPT,
   LOG_FORMAT_OPTIONS,
   MAX_LOG_FILE_BYTES,
+  parseLogSample,
 } from '../lib/logFormats';
 import type {
   AnalyzedEvent,
@@ -105,6 +106,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
     format: LogFormat;
     size: number;
   } | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [uploadSourceType, setUploadSourceType] = useState<LogSourceType>('WAF');
 
   const [runningId, setRunningId] = useState<string | 'ALL' | 'UPLOAD' | null>(null);
@@ -138,6 +140,12 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
   const recentMappedEvents = useMemo(() => {
     return events.slice(0, 18);
   }, [events]);
+
+  // 업로드한 로그의 첫 줄을 감지된 포맷에 맞춰 파싱한 미리보기(필드 추출 결과).
+  const samplePreview = useMemo(
+    () => (uploadedLog ? parseLogSample(uploadedLog.name, uploadedLog.text) : null),
+    [uploadedLog]
+  );
 
   const toggleCollectorEnabled = (id: string) => {
     onUpdateCollectors((prev) =>
@@ -540,7 +548,27 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
       </div>
 
       {/* Log File Upload & Analysis */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">
+      <div
+        className={`bg-white dark:bg-slate-900 border rounded-lg p-5 space-y-3 transition-colors ${
+          isDragOver
+            ? 'border-blue-400 ring-2 ring-blue-300 dark:border-blue-700 dark:ring-blue-800'
+            : 'border-slate-200 dark:border-slate-800'
+        }`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file) void handleUploadLogFile(file);
+        }}
+      >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -548,7 +576,7 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
               로그 파일 업로드 분석
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              보안장비·서버·DB에서 내보낸 로그 파일을 그대로 업로드하세요. 확장자와 첫 줄을 기준으로 포맷을 자동 감지합니다. (요청당 최대 25건 정밀 분석)
+              보안장비·서버·DB에서 내보낸 로그 파일을 그대로 업로드하거나 이 카드로 드래그&드롭하세요. 콘텐츠 시그니처(CEF/LEEF/GELF/JSON/Syslog/WELF/CLF/CSV/Key=Value)로 포맷을 자동 감지하고 확장자를 폴백으로 사용합니다. (요청당 최대 25건 정밀 분석)
             </p>
           </div>
           {uploadedLog && (
@@ -579,6 +607,9 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
               <Upload className="w-3.5 h-3.5" />
               로그 파일 선택
             </button>
+            <p className="mt-1 text-center text-xs text-slate-400 dark:text-slate-500">
+              또는 로그 파일을 여기로 드래그&드롭
+            </p>
           </div>
           <div className="lg:col-span-3 min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2">
             <div className="text-xs text-slate-500 dark:text-slate-400">선택된 파일</div>
@@ -616,6 +647,35 @@ export const LogCollectionView: React.FC<LogCollectionViewProps> = ({
             </button>
           </div>
         </div>
+
+        {uploadedLog && samplePreview && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+                감지 포맷: {LOG_FORMAT_OPTIONS.find((option) => option.value === samplePreview.format)?.label ?? samplePreview.format}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                샘플 파싱 미리보기 · 첫 줄 기준 {samplePreview.fields.length}개 필드 추출
+              </span>
+            </div>
+            {samplePreview.fields.length > 0 ? (
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 md:grid-cols-3">
+                {samplePreview.fields.map((field) => (
+                  <div key={field.key} className="min-w-0">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">{field.label}</dt>
+                    <dd className="truncate font-mono text-xs text-slate-800 dark:text-slate-200" title={field.value}>
+                      {field.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                첫 줄에서 표준 필드를 추출하지 못했습니다. 원문은 아래에서 확인하세요.
+              </p>
+            )}
+          </div>
+        )}
 
         {uploadedLog && (
           <pre className="max-h-40 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 dark:border-slate-800">

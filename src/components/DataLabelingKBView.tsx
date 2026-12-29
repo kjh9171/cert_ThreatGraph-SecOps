@@ -33,6 +33,8 @@ interface DataLabelingKBViewProps {
   onUpdateAssetWeight: (assetId: string, weight: number) => void;
   onSetLabel: (eventId: string, status: LabelStatus) => void;
   onPromoteGold: (eventId: string) => void;
+  /** [F04] 체크박스로 선택한 이벤트들을 GOLD로 일괄 확정(정규화 중복 제거 포함) */
+  onPromoteGoldBatch?: (eventIds: string[]) => void;
 }
 
 function downloadText(filename: string, content: string, mime: string): void {
@@ -53,9 +55,11 @@ export const DataLabelingKBView: React.FC<DataLabelingKBViewProps> = ({
   onUpdateAssetWeight,
   onSetLabel,
   onPromoteGold,
+  onPromoteGoldBatch,
 }) => {
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const enriched = useMemo(
     () => enrichEvents(events, assets, labelOverrides),
@@ -209,10 +213,57 @@ export const DataLabelingKBView: React.FC<DataLabelingKBViewProps> = ({
               {queue.length}건 대기
             </span>
           </div>
+          {queue.length > 0 && onPromoteGoldBatch && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={queue.every((event) => selectedIds.has(event.id))}
+                  onChange={(e) =>
+                    setSelectedIds(
+                      e.target.checked ? new Set(queue.map((event) => event.id)) : new Set()
+                    )
+                  }
+                  className="h-3.5 w-3.5 accent-blue-600"
+                  aria-label="검수 큐 전체 선택"
+                />
+                전체선택
+              </label>
+              <button
+                type="button"
+                disabled={selectedIds.size === 0}
+                onClick={() => {
+                  onPromoteGoldBatch(Array.from(selectedIds));
+                  setSelectedIds(new Set());
+                }}
+                className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-700"
+              >
+                일괄 Gold 확정 ({selectedIds.size})
+              </button>
+            </div>
+          )}
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {queue.map((event) => (
               <div key={event.id} className="space-y-2 p-3">
                 <div className="flex items-start justify-between gap-2">
+                  {onPromoteGoldBatch && (
+                    <label className="mt-0.5 flex shrink-0 items-center" title="일괄 Gold 확정 대상 선택">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(event.id)}
+                        onChange={(e) =>
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.add(event.id);
+                            else next.delete(event.id);
+                            return next;
+                          })
+                        }
+                        className="h-3.5 w-3.5 accent-blue-600"
+                        aria-label={`${event.id} 일괄 확정 대상 선택`}
+                      />
+                    </label>
+                  )}
                   <div className="min-w-0">
                     <div className="truncate text-xs font-semibold text-slate-800 dark:text-slate-200">
                       {event.attackType} · {event.dstAsset.name}:{event.dstPort}

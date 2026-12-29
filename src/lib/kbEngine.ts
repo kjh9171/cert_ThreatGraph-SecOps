@@ -40,6 +40,87 @@ export async function sha256Hex(text: string): Promise<string> {
     .join('');
 }
 
+/**
+ * 중복 판별용 정규화 키.
+ * BOM 제거 → CRLF/CR을 LF로 통일 → 줄 단위 trim+공백 압축 → 빈 줄 제거 → 소문자화.
+ * 원문 해시(payloadHash)와 달리, 포맷 차이만 있는 동일 페이로드를 중복으로 판별한다.
+ */
+export function normalizeForDedup(text: string): string {
+  return text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim().replace(/\s+/g, ' '))
+    .filter((line) => line.length > 0)
+    .join('\n')
+    .toLowerCase();
+}
+
+export interface GoldBatchCandidate {
+  eventId: string;
+  rawLog: string;
+  attackId: string;
+  capecId: string;
+  cweId: string;
+  confidence: number;
+}
+
+export interface GoldBatchPromotionPlan {
+  /** 지식 DB에 새로 적재할 GOLD 레코드(적재 순서 유지) */
+  records: CustomKnowledgeRecord[];
+  /** 신규 적재 건수 */
+  newCount: number;
+  /** 기존 지식 DB 또는 배치 내 중복으로 제거된 건수 */
+  duplicateCount: number;
+}
+
+/**
+ * 검수 큐 이벤트들을 GOLD로 일괄 승격할 때의 적재 플랜을 계산한다(순수 함수, 부수 효과 없음).
+ * - PII 마스킹(maskSensitive) 후 정규화 키로 중복을 판별한다.
+ * - 기존 레코드와 배치 내 후보 간 중복을 모두 제거한다.
+ * - tenant 스코프: 동일 테넌트의 기존 레코드만 중복 비교 대상에 포함한다(테넌트 격리).
+ * - payloadHash는 기존 STIX indicator와 일관되게 sha256Hex(masked)를 유지한다.
+ */
+export async function planGoldBatchPromotion(
+  existingRecords: CustomKnowledgeRecord[],
+  candidates: GoldBatchCandidate[],
+  tenantId = 'default'
+): Promise<GoldBatchPromotionPlan> {
+  const seen = new Set<string>();
+  for (const record of existingRecords) {
+    if (record.tenantId !== tenantId) continue;
+    const key = normalizeForDedup(record.rawMasked);
+    if (key) seen.add(key);
+  }
+  const records: CustomKnowledgeRecord[] = [];
+  let newCount = 0;
+  let duplicateCount = 0;
+  for (const candidate of candidates) {
+    const masked = maskSensitive(candidate.rawLog);
+    const key = normalizeForDedup(masked);
+    if (!key || seen.has(key)) {
+      duplicateCount += 1;
+      continue;
+    }
+    seen.add(key);
+    const payloadHash = await sha256Hex(masked);
+    records.push({
+      recordId: candidate.eventId,
+      tenantId,
+      payloadHash,
+      rawMasked: masked,
+      labelStatus: 'GOLD',
+      attackId: candidate.attackId,
+      capecId: candidate.capecId,
+      cweId: candidate.cweId,
+      confidence: Math.max(candidate.confidence, 80),
+      ingestedAt: new Date().toISOString(),
+    });
+    newCount += 1;
+  }
+  return { records, newCount, duplicateCount };
+}
+
 export function tokenize(text: string): string[] {
   return text.toLowerCase().match(/[a-zA-Z0-9_./:-]+/g) ?? [];
 }

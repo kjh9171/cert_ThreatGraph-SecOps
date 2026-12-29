@@ -7,6 +7,7 @@ import {
   Dices,
   Eye,
   Filter,
+  Grid,
   Network,
   Printer,
   ShieldCheck,
@@ -37,6 +38,8 @@ interface LogAnalysisViewProps {
   labelOverrides: Record<string, LabelStatus>;
   onPromoteGold: (eventId: string) => void;
   onNavigateToLabeling: () => void;
+  /** [F04] ATT&CK 히트맵 딥링크 — 지정 시 공격 흐름/이벤트별 히트맵 이동 버튼 노출 */
+  onOpenHeatmap?: (techniqueId: string) => void;
   /** 데모 모드 전용: 샘플 공격 캠페인(킬체인·집중 공격 포함) 생성. 미지정 시 버튼 미노출 */
   onSeedSampleEvents?: () => void;
   /** 명세 엔진 설정 — 지정 시 대시보드와 동일한 Risk/XAI 산출 방식 사용 */
@@ -98,6 +101,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
   labelOverrides,
   onPromoteGold,
   onNavigateToLabeling,
+  onOpenHeatmap,
   onSeedSampleEvents,
   engine,
 }) => {
@@ -405,6 +409,17 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                       <Eye className="h-3 w-3" />
                       XAI
                     </button>
+                    {onOpenHeatmap && flow.attackId && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenHeatmap(flow.attackId)}
+                        title="ATT&CK 히트맵에서 이 전술 보기"
+                        className="inline-flex items-center gap-1 rounded border border-indigo-200 px-1.5 py-0.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                      >
+                        <Grid className="h-3 w-3" />
+                        히트맵
+                      </button>
+                    )}
                   </div>
                 </header>
                 <div className="flex items-stretch gap-1">
@@ -518,6 +533,16 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right">
+                      {onOpenHeatmap && event.attackId && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenHeatmap(event.attackId)}
+                          title="ATT&CK 히트맵에서 이 전술 보기"
+                          className="mr-1 rounded border border-indigo-200 px-2 py-1 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                        >
+                          히트맵
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setXaiEventId(event.id)}
