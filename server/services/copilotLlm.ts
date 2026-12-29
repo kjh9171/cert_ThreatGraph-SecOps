@@ -123,7 +123,11 @@ function disableThinkingByEnv(): boolean {
   return (process.env.COPILOT_LLM_DISABLE_THINKING ?? 'false').toLowerCase() === 'true';
 }
 
-/** LLM 엔드포인트는 루프백 전용 — 외부 URL이면 false(호출 거부). */
+/**
+ * LLM 엔드포인트는 루프백 전용 — 외부 URL이면 false(호출 거부).
+ * host.docker.internal은 Docker 컨테이너에서 호스트의 루프백(LM Studio/Strata)을
+ * 가리키는 게이트웨이 이름이라 동일한 로컬 호스트로 취급한다.
+ */
 export function isLoopbackLlmEndpoint(rawUrl: string): boolean {
   let parsed: URL;
   try {
@@ -132,7 +136,13 @@ export function isLoopbackLlmEndpoint(rawUrl: string): boolean {
     return false;
   }
   const host = parsed.hostname;
-  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  return (
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host === 'host.docker.internal'
+  );
 }
 
 // ---------------------------------------------------------------------------

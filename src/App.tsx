@@ -8,6 +8,7 @@ import {
   FlaskConical,
   GitBranch,
   Grid,
+  KeyRound,
   LayoutDashboard,
   Loader2,
   Menu,
@@ -27,6 +28,8 @@ import {
 } from 'lucide-react';
 import LoginView from './components/LoginView';
 import type { AuthClientSession } from './lib/authClient';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { secopsFetch } from './lib/api-client';
 import {
   ATTACK_TECHNIQUES,
   DEFAULT_LOG_COLLECTORS,
@@ -89,7 +92,6 @@ import { CopilotPanel } from './components/CopilotPanel';
 import { SoarApprovalModal } from './components/SoarApprovalModal';
 import { synthesizePipelineStatus, type CopilotRecommendation } from './lib/copilot';
 import { executeSoarAction, fetchSoarExecutions, soarActionLabel } from './lib/soar';
-import { secopsFetch } from './lib/api-client';
 import { maskSensitive, planGoldBatchPromotion, sha256Hex, buildStixBundle, type GoldBatchCandidate } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
@@ -296,6 +298,11 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(DEMO_MODE ? MOCK_AUDIT_LOGS : []);
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>(DEMO_MODE ? MOCK_API_KEYS : []);
   const [appUsers, setAppUsers] = useState<AppUser[]>(DEMO_MODE ? MOCK_USERS : []);
+  // [사용자 관리] 서버(better-auth) 사용자 목록 로딩 상태 + 비밀번호 변경 모달 상태.
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const [mustChangePwd, setMustChangePwd] = useState(false);
   const [notification, setNotification] = useState<NotificationConfig>({
     email: '', telegramBotToken: '', telegramChatId: '', llmEndpoint: 'http://localhost:1235/v1',
   });
@@ -319,6 +326,24 @@ export default function App() {
       action, target, beforeValue, afterValue,
       createdAt: new Date().toISOString(),
     }, ...prev]);
+  };
+
+  /**
+   * [사용자 관리] 자기 테넌트 사용자 목록을 서버에서 불러온다(better-auth 모드, admin 전용).
+   * DEMO_MODE/시뮬레이션에서는 목업 데이터를 유지하므로 호출하지 않는다.
+   */
+  const loadAppUsers = async () => {
+    if (DEMO_MODE) return;
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      const data = await secopsFetch<{ users: AppUser[] }>('/api/v1/users');
+      setAppUsers(Array.isArray(data.users) ? data.users : []);
+    } catch (err) {
+      setUsersError(err instanceof Error ? err.message : '사용자 목록을 불러오지 못했습니다.');
+    } finally {
+      setUsersLoading(false);
+    }
   };
 
   const applyRoute = () => {
@@ -566,6 +591,9 @@ export default function App() {
           return;
         }
         setSession(restored);
+        // [사용자 관리] 관리자면 사용자 목록을, 초대 초기 비밀번호 상태면 변경 안내를 띄운다.
+        setMustChangePwd(restored.user.passwordChangeRequired === true);
+        if (restored.user.role?.toLowerCase() === 'admin') void loadAppUsers();
         try {
           const [storedEvents, storedLabels] = await Promise.all([
             loadPersistedEvents(),
@@ -1516,6 +1544,16 @@ export default function App() {
                 </span>
                 <button
                   type="button"
+                  onClick={() => setChangePwdOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  aria-label="비밀번호 변경"
+                  title="비밀번호 변경"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">비밀번호 변경</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleSignOut()}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   aria-label="로그아웃"
@@ -1887,8 +1925,61 @@ export default function App() {
               onAddKey={(key) => { setApiKeys((p) => [key, ...p]); addAudit('API_KEY_ISSUE', key.name, '-', key.maskedKey); }}
               onRevokeKey={(keyId) => { const k = apiKeys.find((x) => x.keyId === keyId); setApiKeys((p) => p.map((x) => (x.keyId === keyId ? { ...x, status: 'REVOKED' as const } : x))); if (k) addAudit('API_KEY_REVOKE', k.name, k.maskedKey, 'REVOKED'); notify('API 키를 폐기했습니다.'); }}
               users={appUsers}
-              onInviteUser={(u) => { setAppUsers((p) => [u, ...p]); addAudit('USER_INVITE', u.email, '-', u.role); notify(`${u.email} 님을 초대했습니다.`); }}
-              onRoleChange={(userId, role) => { const u = appUsers.find((x) => x.userId === userId); setAppUsers((p) => p.map((x) => (x.userId === userId ? { ...x, role } : x))); if (u) addAudit('ROLE_CHANGE', u.email, u.role, role); }}
+              usersLoading={usersLoading}
+              usersError={usersError}
+              onInviteUser={async (input) => {
+                if (DEMO_MODE || simulationActive) {
+                  const u: AppUser = { userId: `u-${Date.now()}`, name: input.name, email: input.email, role: input.role, status: 'ACTIVE', failedLogins: 0, lastLoginAt: null, mustChangePassword: true };
+                  setAppUsers((p) => [u, ...p]);
+                  addAudit('USER_INVITE', u.email, '-', u.role);
+                  notify(`${u.email} 님을 초대했습니다.`);
+                  return;
+                }
+                const created = await secopsFetch<{ user: AppUser }>('/api/v1/users', { method: 'POST', body: JSON.stringify(input) });
+                addAudit('USER_INVITE', created.user.email, '-', created.user.role);
+                notify(`${created.user.email} 님을 초대했습니다. 초기 비밀번호를 본인에게 전달하세요 — 첫 로그인 시 본인 비밀번호 변경을 안내합니다.`);
+                await loadAppUsers();
+              }}
+              onRoleChange={async (userId, role) => {
+                const u = appUsers.find((x) => x.userId === userId);
+                if (DEMO_MODE || simulationActive) {
+                  setAppUsers((p) => p.map((x) => (x.userId === userId ? { ...x, role } : x)));
+                  if (u) addAudit('ROLE_CHANGE', u.email, u.role, role);
+                  return;
+                }
+                await secopsFetch(`/api/v1/users/${encodeURIComponent(userId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) });
+                if (u) addAudit('ROLE_CHANGE', u.email, u.role, role);
+                notify('역할을 변경했습니다. 다음 요청부터 즉시 반영됩니다.');
+                await loadAppUsers();
+              }}
+              onResetPassword={async (userId, password) => {
+                const u = appUsers.find((x) => x.userId === userId);
+                if (DEMO_MODE || simulationActive) {
+                  notify('데모/시뮬레이션 모드에서는 비밀번호 초기화를 지원하지 않습니다.');
+                  return {};
+                }
+                const data = await secopsFetch<{ ok: boolean; generatedPassword?: string }>(
+                  `/api/v1/users/${encodeURIComponent(userId)}/password`,
+                  { method: 'POST', body: JSON.stringify(password ? { password } : {}) }
+                );
+                if (u) addAudit('USER_PASSWORD_RESET', u.email, '-', data.generatedPassword ? '서버 생성' : '관리자 지정');
+                notify('비밀번호를 초기화했습니다. 모든 세션이 무효화되어 새 비밀번호로 재로그인해야 합니다.');
+                await loadAppUsers();
+                return data.generatedPassword ? { generatedPassword: data.generatedPassword } : {};
+              }}
+              onDeleteUser={async (userId) => {
+                const u = appUsers.find((x) => x.userId === userId);
+                if (DEMO_MODE || simulationActive) {
+                  setAppUsers((p) => p.filter((x) => x.userId !== userId));
+                  if (u) addAudit('USER_DELETE', u.email, u.role, '-');
+                  notify('사용자를 삭제했습니다.');
+                  return;
+                }
+                await secopsFetch(`/api/v1/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+                if (u) addAudit('USER_DELETE', u.email, u.role, '-');
+                notify('사용자를 삭제했습니다. 계정과 세션이 함께 정리됩니다.');
+                await loadAppUsers();
+              }}
               onUnlockUser={(userId) => { const u = appUsers.find((x) => x.userId === userId); setAppUsers((p) => p.map((x) => (x.userId === userId ? { ...x, status: 'ACTIVE' as const, failedLogins: 0 } : x))); if (u) addAudit('USER_UNLOCK', u.email, 'LOCKED', 'ACTIVE'); notify('사용자 잠금을 해제했습니다.'); }}
               notification={notification}
               onSaveNotification={(cfg) => { setNotification(cfg); addAudit('NOTIFICATION_UPDATE', 'notification', '-', '저장됨(시크릿 마스킹)'); }}
@@ -2072,6 +2163,20 @@ export default function App() {
         onToggleSuppress={toggleSuppress}
         suppressed={Boolean(globalXaiId && detectionOverrides[globalXaiId]?.suppressed)}
         onCopyStix={handleCopyStix}
+      />
+
+      {/* [사용자 관리] 본인 비밀번호 변경 — 헤더 버튼 또는 초대 초기 비밀번호 안내(forced). */}
+      <ChangePasswordModal
+        open={changePwdOpen || mustChangePwd}
+        forced={mustChangePwd}
+        onClose={() => { setChangePwdOpen(false); setMustChangePwd(false); }}
+        onDone={() => {
+          setChangePwdOpen(false);
+          setMustChangePwd(false);
+          // 서버 훅이 플래그를 해제했으므로 세션을 다시 읽어 로컬 상태도 최신화한다.
+          void import('./lib/authClient').then(({ fetchSession }) => fetchSession()).then((s) => { if (s) setSession(s); });
+        }}
+        notify={notify}
       />
     </div>
   );

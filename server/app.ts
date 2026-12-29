@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomInt } from 'node:crypto';
 import express, { type Express } from 'express';
+import type { Pool } from 'pg';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import {
   ATTACK_TACTICS,
@@ -57,6 +58,7 @@ import { executeSoarConnector } from './services/soarConnector.ts';
 // [F07] 인증/인가 — 테넌트 ID는 검증된 세션에서만 도출한다.
 import {
   getBetterAuth,
+  getAuthMetaPool,
   isLocalDevMode,
   isProductionAuthLocked,
   parseDevAccountIdentity,
@@ -2022,6 +2024,351 @@ ${capecCatalog}
       })
       .catch((err) => console.error('[notify/telegram] 감사 로그 기록 실패:', err));
     res.json({ ok: true, messageId: result.messageId });
+  });
+
+  // =========================================================================
+  // [사용자 관리] 사용자 및 권한 관리 API — better-auth 모드 전용, admin 전용.
+  // - 게이트: 전역 requireAuth + requireRole('admin') + 테넌트 스코프(req.auth).
+  //   테넌트 ID는 검증된 세션에서만 도출하며, 모든 SQL의 WHERE 조건에
+  //   "tenantId" = $tenant를 강제해 교차 테넌트 조회/변경을 구조적으로 차단한다.
+  // - 초대(이름/이메일/역할/초기 비밀번호) → passwordChangeRequired 플래그 설정
+  //   → 사용자가 /api/auth/change-password로 본인 비밀번호로 변경하면 훅이 해제.
+  // - 관리자 작업(비밀번호 초기화·삭제)은 감사 로그(audit_logs)에 테넌트 스코프로 기록.
+  // =========================================================================
+
+  /** 클라이언트 입력 역할을 저장 규격(소문자)으로 정규화. 잘못되면 null. */
+  const normalizeUserRoleInput = (value: unknown): UserRole | null => {
+    if (typeof value !== 'string') return null;
+    const lower = value.trim().toLowerCase();
+    return lower === 'admin' || lower === 'analyst' || lower === 'viewer' ? (lower as UserRole) : null;
+  };
+
+  /** 이메일 경계 검증(길이+형식) — 소문자 정규화. 잘못되면 null. */
+  const normalizeUserEmailInput = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const email = value.trim().toLowerCase();
+    if (email.length < 5 || email.length > 254) return null;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+    return email;
+  };
+
+  /** 비밀번호 길이 검증 — better-auth emailAndPassword 옵션(10~128)과 동일 제약. */
+  const isValidUserPasswordInput = (value: unknown): value is string =>
+    typeof value === 'string' && value.length >= 10 && value.length <= 128;
+
+  /**
+   * admin 플러그인 서버 API — BetterAuthOptions 정적 타이핑이 InferAPI에 플러그인
+   * 엔드포인트를 포함시키지 않아(런타임에는 존재, 1.7.32에서 확인) 시그니처를
+   * 명시한 캐스팅으로 호출한다.
+   *
+   * important: better-auth admin 플러그인 엔드포인트는 호출자의 세션(쿠키)을
+   * 요구한다. 서버 라우트에서 호출할 때는 요청의 쿠키를 그대로 전달해야
+   * "호출자 = 인증된 admin"이 검증된다(미전달 시 401 UNAUTHORIZED). origin은
+   * 서버 설정(BETTER_AUTH_URL)의 오리진을 사용해 better-auth CSRF 검사를
+   * 통과시킨다 — 요청자 입력값을 신뢰하지 않는다.
+   */
+  interface UserAdminAuthApi {
+    setUserPassword(args: { body: { userId: string; newPassword: string }; headers?: Record<string, string> }): Promise<unknown>;
+    revokeUserSessions(args: { body: { userId: string }; headers?: Record<string, string> }): Promise<unknown>;
+    removeUser(args: { body: { userId: string }; headers?: Record<string, string> }): Promise<unknown>;
+  }
+
+  /** admin 플러그인 서버 호출용 헤더 — 호출자 세션 쿠키 + 서버 설정 origin(CSRF 통과용). */
+  const adminCallerHeaders = (req: { headers: NodeJS.Dict<string | string[]> }): Record<string, string> => {
+    const cookie = req.headers.cookie;
+    const origin = process.env.BETTER_AUTH_URL || 'http://localhost:3000';
+    return {
+      ...(typeof cookie === 'string' && cookie.length > 0 ? { cookie } : {}),
+      origin,
+    };
+  };
+
+  /** 관리자에게 전달할 무작위 초기 비밀번호 생성(20자, 4종 문자 classes 보장). */
+  const generateStrongPassword = (): string => {
+    const classes = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@#$%^&*()-_=+'];
+    const chars: string[] = classes.map((set) => set[randomInt(set.length)]);
+    const all = classes.join('');
+    while (chars.length < 20) chars.push(all[randomInt(all.length)]);
+    // 위치 섞기(앞 글자가 각 클래스 고정되는 패턴 제거)
+    for (let i = chars.length - 1; i > 0; i -= 1) {
+      const j = randomInt(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+  };
+
+  /** 대상 사용자 존재 확인 + 테넌트 일치 — 교차 테넌트 접근은 null(404로 수렴). */
+  const findTenantUserRow = async (
+    pool: Pool,
+    userId: string,
+    tenantId: string
+  ): Promise<{ id: string; email: string; role: string | null } | null> => {
+    const result = await pool.query<{ id: string; email: string; role: string | null }>(
+      'SELECT id, email, role FROM "user" WHERE id = $1 AND "tenantId" = $2',
+      [userId, tenantId]
+    );
+    return result.rows[0] ?? null;
+  };
+
+  /** 테넌트 내 admin 수 — 마지막 관리자 삭제/강등 방지 가드에서 사용. */
+  const countTenantAdmins = async (pool: Pool, tenantId: string): Promise<number> => {
+    const result = await pool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM \"user\" WHERE \"tenantId\" = $1 AND role = 'admin'",
+      [tenantId]
+    );
+    return result.rows[0]?.n ?? 0;
+  };
+
+  // GET /api/v1/users — 자기 테넌트 사용자 목록(이름/이메일/역할/상태/비밀번호 변경 필요/마지막 로그인).
+  app.get('/api/v1/users', requireRole('admin'), async (req, res) => {
+    const auth = getBetterAuth();
+    const pool = getAuthMetaPool();
+    if (!auth || !pool) {
+      res.status(503).json({ error: '사용자 관리는 better-auth 모드(DATABASE_URL 설정)에서만 사용할 수 있습니다.' });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      const result = await pool.query<{
+        id: string;
+        name: string | null;
+        email: string;
+        role: string | null;
+        passwordChangeRequired: boolean | null;
+        lastLoginAt: Date | string | null;
+      }>(
+        `SELECT u.id, u.name, u.email, u.role, u."passwordChangeRequired",
+                (SELECT max(s."createdAt") FROM "session" s WHERE s."userId" = u.id) AS "lastLoginAt"
+         FROM "user" u
+         WHERE u."tenantId" = $1
+         ORDER BY u."createdAt" ASC`,
+        [tenantId]
+      );
+      const users = result.rows.map((r) => ({
+        userId: r.id,
+        name: r.name ?? '',
+        email: r.email,
+        role: (normalizeUserRoleInput(r.role) ?? 'viewer').toUpperCase(),
+        // better-auth는 계정 잠금 개념이 없으므로 ACTIVE로 표시(실패 횟수 미수집).
+        status: 'ACTIVE',
+        failedLogins: 0,
+        lastLoginAt: r.lastLoginAt ? new Date(r.lastLoginAt).toISOString() : null,
+        mustChangePassword: r.passwordChangeRequired === true,
+      }));
+      res.json({ users });
+    } catch (err) {
+      console.error('[users] 목록 조회 실패:', err);
+      res.status(500).json({ error: '사용자 목록을 불러오지 못했습니다.' });
+    }
+  });
+
+  // POST /api/v1/users — 사용자 초대(이름/이메일/역할/초기 비밀번호 설정).
+  // 비밀번호 해싱은 better-auth signUpEmail에 위임(플레인 텍스트 저장 금지).
+  app.post('/api/v1/users', requireRole('admin'), async (req, res) => {
+    const auth = getBetterAuth();
+    const pool = getAuthMetaPool();
+    if (!auth || !pool) {
+      res.status(503).json({ error: '사용자 관리는 better-auth 모드(DATABASE_URL 설정)에서만 사용할 수 있습니다.' });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const email = normalizeUserEmailInput(req.body?.email);
+    const role = normalizeUserRoleInput(req.body?.role);
+    if (name.length < 1 || name.length > 100) {
+      res.status(400).json({ error: '이름은 1~100자여야 합니다.' });
+      return;
+    }
+    if (!email) {
+      res.status(400).json({ error: '이메일 형식이 올바르지 않습니다.' });
+      return;
+    }
+    if (!role) {
+      res.status(400).json({ error: '역할은 ADMIN·ANALYST·VIEWER 중 하나여야 합니다.' });
+      return;
+    }
+    if (!isValidUserPasswordInput(req.body?.password)) {
+      res.status(400).json({ error: '초기 비밀번호는 10~128자여야 합니다.' });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      // 중복 이메일 사전 확인(친절한 메시지) — signUpEmail의 UNIQUE 제약을 보완.
+      const dup = await pool.query('SELECT 1 FROM "user" WHERE email = $1', [email]);
+      if ((dup.rowCount ?? 0) > 0) {
+        res.status(409).json({ error: '이미 초대(등록)된 이메일입니다.' });
+        return;
+      }
+      const created = (await auth.api.signUpEmail({
+        body: { email, password: req.body.password as string, name },
+      })) as { user?: { id?: string } } | null;
+      const userId = created?.user?.id;
+      if (!userId) {
+        res.status(500).json({ error: '사용자 계정을 생성하지 못했습니다.' });
+        return;
+      }
+      // 역할·테넌트 부여 + "본인 비밀번호 변경 필요" 플래그(서버 소유 필드, input:false 우회 금지 경로).
+      await pool.query(
+        'UPDATE "user" SET role = $2, "tenantId" = $3, "passwordChangeRequired" = true, "updatedAt" = now() WHERE id = $1',
+        [userId, role, tenantId]
+      );
+      void getPersistStore()
+        .writeAudit(tenantId, {
+          actorEmail: req.auth?.email ?? '',
+          action: 'user_invite',
+          target: email,
+          detail: { role },
+        })
+        .catch((err) => console.error('[users] 감사 로그 기록 실패:', err));
+      res.json({ user: { userId, name, email, role: role.toUpperCase() } });
+    } catch (err) {
+      const code = (err as { body?: { code?: string }; code?: string })?.body?.code ?? (err as { code?: string })?.code;
+      if (code === 'USER_ALREADY_EXISTS') {
+        res.status(409).json({ error: '이미 초대(등록)된 이메일입니다.' });
+        return;
+      }
+      console.error('[users] 초대 실패:', err);
+      res.status(500).json({ error: '사용자 초대에 실패했습니다.' });
+    }
+  });
+
+  // PATCH /api/v1/users/:userId/role — 역할 변경(자기 자신 강등/마지막 관리자 강등 방지).
+  app.patch('/api/v1/users/:userId/role', requireRole('admin'), async (req, res) => {
+    const auth = getBetterAuth();
+    const pool = getAuthMetaPool();
+    if (!auth || !pool) {
+      res.status(503).json({ error: '사용자 관리는 better-auth 모드(DATABASE_URL 설정)에서만 사용할 수 있습니다.' });
+      return;
+    }
+    const role = normalizeUserRoleInput(req.body?.role);
+    if (!role) {
+      res.status(400).json({ error: '역할은 ADMIN·ANALYST·VIEWER 중 하나여야 합니다.' });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      const target = await findTenantUserRow(pool, req.params.userId, tenantId);
+      if (!target) {
+        res.status(404).json({ error: '사용자를 찾을 수 없습니다.' });
+        return;
+      }
+      if (target.id === req.auth?.userId) {
+        res.status(400).json({ error: '자기 자신의 역할은 변경할 수 없습니다.' });
+        return;
+      }
+      if (target.role === 'admin' && (await countTenantAdmins(pool, tenantId)) <= 1) {
+        res.status(409).json({ error: '마지막 관리자는 강등할 수 없습니다.' });
+        return;
+      }
+      await pool.query(
+        'UPDATE "user" SET role = $2, "updatedAt" = now() WHERE id = $1 AND "tenantId" = $3',
+        [target.id, role, tenantId]
+      );
+      void getPersistStore()
+        .writeAudit(tenantId, {
+          actorEmail: req.auth?.email ?? '',
+          action: 'user_role_change',
+          target: target.email,
+          detail: { from: target.role, to: role },
+        })
+        .catch((err) => console.error('[users] 감사 로그 기록 실패:', err));
+      res.json({ ok: true, role: role.toUpperCase() });
+    } catch (err) {
+      console.error('[users] 역할 변경 실패:', err);
+      res.status(500).json({ error: '역할 변경에 실패했습니다.' });
+    }
+  });
+
+  // POST /api/v1/users/:userId/password — 비밀번호 초기화(관리자가 신규 비밀번호 설정/서버 생성).
+  // 세션을 전부 폐기해 신규 비밀번호로 재로그인해야 하며, "본인 변경 필요" 플래그를 다시 켠다.
+  app.post('/api/v1/users/:userId/password', requireRole('admin'), async (req, res) => {
+    const auth = getBetterAuth();
+    const pool = getAuthMetaPool();
+    if (!auth || !pool) {
+      res.status(503).json({ error: '사용자 관리는 better-auth 모드(DATABASE_URL 설정)에서만 사용할 수 있습니다.' });
+      return;
+    }
+    let newPassword: string;
+    let generatedPassword: string | undefined;
+    if (req.body?.password === undefined || req.body?.password === '') {
+      generatedPassword = generateStrongPassword();
+      newPassword = generatedPassword;
+    } else if (isValidUserPasswordInput(req.body.password)) {
+      newPassword = req.body.password;
+    } else {
+      res.status(400).json({ error: '비밀번호는 10~128자여야 합니다.' });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      const target = await findTenantUserRow(pool, req.params.userId, tenantId);
+      if (!target) {
+        res.status(404).json({ error: '사용자를 찾을 수 없습니다.' });
+        return;
+      }
+      // 비밀번호 변경(해싱·저장은 better-auth 위임) — account 갱신 훅이 플래그를 내리므로
+      // 그 뒤에 "본인 변경 필요" 플래그를 다시 세운다(순서 보장).
+      const adminApi = auth.api as unknown as UserAdminAuthApi;
+      const callerHeaders = adminCallerHeaders(req);
+      await adminApi.setUserPassword({ body: { userId: target.id, newPassword }, headers: callerHeaders });
+      await adminApi.revokeUserSessions({ body: { userId: target.id }, headers: callerHeaders });
+      await pool.query(
+        'UPDATE "user" SET "passwordChangeRequired" = true, "updatedAt" = now() WHERE id = $1 AND "tenantId" = $2',
+        [target.id, tenantId]
+      );
+      void getPersistStore()
+        .writeAudit(tenantId, {
+          actorEmail: req.auth?.email ?? '',
+          action: 'user_password_reset',
+          target: target.email,
+          detail: { generated: Boolean(generatedPassword) },
+        })
+        .catch((err) => console.error('[users] 감사 로그 기록 실패:', err));
+      res.json({ ok: true, ...(generatedPassword ? { generatedPassword } : {}) });
+    } catch (err) {
+      console.error('[users] 비밀번호 초기화 실패:', err);
+      res.status(500).json({ error: '비밀번호 초기화에 실패했습니다.' });
+    }
+  });
+
+  // DELETE /api/v1/users/:userId — 사용자 삭제(자기 자신/마지막 관리자 삭제 방지).
+  // account·session은 FK CASCADE로 함께 정리된다.
+  app.delete('/api/v1/users/:userId', requireRole('admin'), async (req, res) => {
+    const auth = getBetterAuth();
+    const pool = getAuthMetaPool();
+    if (!auth || !pool) {
+      res.status(503).json({ error: '사용자 관리는 better-auth 모드(DATABASE_URL 설정)에서만 사용할 수 있습니다.' });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      const target = await findTenantUserRow(pool, req.params.userId, tenantId);
+      if (!target) {
+        res.status(404).json({ error: '사용자를 찾을 수 없습니다.' });
+        return;
+      }
+      if (target.id === req.auth?.userId) {
+        res.status(400).json({ error: '자기 자신은 삭제할 수 없습니다.' });
+        return;
+      }
+      if (target.role === 'admin' && (await countTenantAdmins(pool, tenantId)) <= 1) {
+        res.status(409).json({ error: '마지막 관리자는 삭제할 수 없습니다.' });
+        return;
+      }
+      const adminApi = auth.api as unknown as UserAdminAuthApi;
+      await adminApi.removeUser({ body: { userId: target.id }, headers: adminCallerHeaders(req) });
+      void getPersistStore()
+        .writeAudit(tenantId, {
+          actorEmail: req.auth?.email ?? '',
+          action: 'user_delete',
+          target: target.email,
+          detail: { role: target.role },
+        })
+        .catch((err) => console.error('[users] 감사 로그 기록 실패:', err));
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[users] 사용자 삭제 실패:', err);
+      res.status(500).json({ error: '사용자 삭제에 실패했습니다.' });
+    }
   });
 
   // =========================================================================

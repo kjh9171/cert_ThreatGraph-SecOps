@@ -1,20 +1,20 @@
 /**
- * P6 서버리스(Vercel) ESM import 그래프 감사 테스트.
+ * P6 서버 import 그래프 감사 테스트.
  *
  * 배경(프로덕션 사고 재현 방지):
- *   Vercel 서버리스 빌드는 TypeScript를 파일 단위로 JS로 컴파일하면서 import
+ *   과거 Vercel 서버리스 빌드는 TypeScript를 파일 단위로 JS로 컴파일하면서 import
  *   specifier의 확장자를 재작성하지 않는다. 따라서 서버 reachable 그래프에
  *   "확장자 없는 상대 import"가 하나라도 있으면 프로덕션 콜드 스타트에서
- *   ERR_MODULE_NOT_FOUND → 서버리스 함수 전체 종료 → 모든 API가 500을 반환한다.
+ *   ERR_MODULE_NOT_FOUND → 서버 전체 종료 → 모든 API가 500을 반환한다.
  *   (실제 사고: src/data/knowledgeBase.ts의 `from '../lib/killChain'` —
  *    P4 배포 후 /api/health 500으로 관측, P6에서 .ts 확장자 추가로 수정)
  *
- * 검증 방식:
- *   로컬 tsx는 확장자 없는 import도 해석해주기 때문에 런타임 테스트만으로는
- *   이 버그를 잡을 수 없다. 대신 api/index.ts(Vercel 진입점)부터 시작해
- *   정적 import 그래프를 순회하며, 모든 상대 specifier가 명시적 확장자
- *   (.ts/.js/.json/.mjs/.cjs)를 갖는지, 그리고 대상 파일이 실제로 존재하는지
- *   검사한다. 이 규칙은 Node 네이티브 type stripping / Vercel 컴파일과 동일하다.
+ *   현재 배포는 로컬 Docker Compose(진입점 `server.ts`, tsx 실행)다. tsx는
+ *   확장자 없는 import도 해석해주기 때문에 런타임 테스트만으로는 이 버그를
+ *   잡을 수 없다. 대신 server.ts부터 정적 import 그래프를 순회하며, 모든 상대
+ *   specifier가 명시적 확장자(.ts/.js/.json/.mjs/.cjs)를 갖고 대상 파일이
+ *   실제로 존재하는지 검사한다. 이 규칙은 Node 네이티브 type stripping 및
+ *   tsx/node 빌드 환경 전반에서 동일하게 성립한다.
  *
  * 실행: `npm test` (node --import tsx --test tests/*.test.ts)
  */
@@ -26,8 +26,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Vercel 서버리스 진입점 (api/index.ts → createApiApp). */
-const SERVER_ENTRY = resolve(REPO_ROOT, 'api/index.ts');
+/** 프로덕션 서버 진입점 (server.ts → createApiApp, Docker ENTRYPOINT에서 tsx로 실행). */
+const SERVER_ENTRY = resolve(REPO_ROOT, 'server.ts');
 
 /** 허용 상대 specifier 확장자 — 컴파일 후에도 디스크에서 해석 가능해야 한다. */
 const ALLOWED_EXTENSIONS = ['.ts', '.js', '.json', '.mjs', '.cjs'];
@@ -109,7 +109,7 @@ function auditGraph(entry: string): { visited: Set<string>; violations: Violatio
   return { visited, violations };
 }
 
-test('P6: 서버리스 진입점(api/index.ts) import 그래프 — 모든 상대 specifier가 명시적 확장자를 가진다', () => {
+test('P6: 서버 진입점(server.ts) import 그래프 — 모든 상대 specifier가 명시적 확장자를 가진다', () => {
   const { visited, violations } = auditGraph(SERVER_ENTRY);
 
   // 그래프가 실제로 순회됐는지 sanity check (진입점이 비어있으면 테스트가 무의미해짐)
@@ -119,14 +119,14 @@ test('P6: 서버리스 진입점(api/index.ts) import 그래프 — 모든 상�
   );
   assert.ok(
     visited.has(resolve(REPO_ROOT, 'server/app.ts')),
-    'api/index.ts → server/app.ts 경로가 그래프에 포함되지 않음'
+    'server.ts → server/app.ts 경로가 그래프에 포함되지 않음'
   );
 
   if (violations.length > 0) {
     const detail = violations
       .map((v) => `  - ${v.file.replace(REPO_ROOT + '/', '')}: '${v.specifier}' (${v.reason})`)
       .join('\n');
-    assert.fail(`서버 reachable 그래프에서 Vercel 서버리스 해석 불가 import 발견:\n${detail}`);
+    assert.fail(`서버 reachable 그래프에서 해석 불가 import 발견:\n${detail}`);
   }
 });
 
@@ -136,7 +136,7 @@ test('P6: 회귀 고정 — knowledgeBase.ts → killChain import는 .ts 확장�
   assert.match(
     knowledgeBase,
     /from '\.\.\/lib\/killChain\.ts'/,
-    "knowledgeBase.ts의 killChain import에 '.ts' 확장자가 없습니다 — Vercel 서버리스에서 API 전체 500을 유발합니다"
+    "knowledgeBase.ts의 killChain import에 '.ts' 확장자가 없습니다 — 서버 기동 시 ERR_MODULE_NOT_FOUND를 유발합니다"
   );
   assert.doesNotMatch(
     knowledgeBase,

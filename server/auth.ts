@@ -18,6 +18,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
+import { admin as adminPlugin } from 'better-auth/plugins';
 
 /** betterAuth() 팩토리가 반환하는 인스턴스 타입(제네릭 시그니처 의존을 피한다). */
 type BetterAuthInstance = ReturnType<typeof betterAuth>;
@@ -46,6 +47,12 @@ export function isKnownRole(value: unknown): value is UserRole {
  */
 let authInstance: BetterAuthInstance | null = null;
 let authInstanceInitFailed = false;
+/** better-auth가 사용하는 pg Pool — 사용자 관리(역할/패스워드 변경 플래그 등) raw 쿼리에서 재사용한다. */
+let authMetaPool: Pool | null = null;
+
+export function getAuthMetaPool(): Pool | null {
+  return authMetaPool;
+}
 
 export function getBetterAuth(): BetterAuthInstance | null {
   const databaseUrl = process.env.DATABASE_URL;
@@ -54,8 +61,13 @@ export function getBetterAuth(): BetterAuthInstance | null {
     try {
       // BetterAuthOptions로 명시 타이핑한다 — betterAuth()의 제네릭 인스턴스 타입과
       // 정확히 일치시켜 할당 시 불필요한 캐스트를 피한다.
+      const pool = new Pool({ connectionString: databaseUrl });
+      pool.on('error', (err) => {
+        console.error('[auth] 유휴 DB 연결 오류(무시하고 자동 복구):', err.message);
+      });
+      authMetaPool = pool;
       const options: BetterAuthOptions = {
-        database: new Pool({ connectionString: databaseUrl }),
+        database: pool,
         baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:3000',
         trustedOrigins: (process.env.BETTER_AUTH_TRUSTED_ORIGINS ?? '')
           .split(',')
@@ -66,12 +78,40 @@ export function getBetterAuth(): BetterAuthInstance | null {
           minPasswordLength: 10,
           maxPasswordLength: 128,
         },
+        // [사용자 관리] admin 플러그인 — 서버측(auth.api.*)로 createUser/setUserPassword/
+        // removeUser/revokeUserSessions를 호출한다. role 값은 user 테이블의 'admin'(소문자)이므로
+        // adminRoles를 'admin'으로 고정한다(플러그인 HTTP 라우트도 동일 게이트를 통과한다).
+        plugins: [adminPlugin({ defaultRole: 'viewer', adminRoles: ['admin'] })],
         user: {
           // [F07] 역할·테넌트는 서버 소유 필드다. 입력(input: false)으로 두어
           // 클라이언트가 역할/테넌트를 임의 지정하는 권한 상승을 차단한다.
+          // passwordChangeRequired: 관리자 초대/비밀번호 초기화 이후 "본인 비밀번호로
+          // 변경해야 함" 플래그 — change-password 성공 시 훅이 자동으로 내린다.
           additionalFields: {
             role: { type: 'string', required: false, defaultValue: 'viewer', input: false },
             tenantId: { type: 'string', required: false, defaultValue: 'default', input: false },
+            passwordChangeRequired: { type: 'boolean', required: false, defaultValue: false, input: false },
+          },
+        },
+        databaseHooks: {
+          account: {
+            update: {
+              // 계정 레코드(비밀번호 해시 포함)가 갱신되면 = 비밀번호 변경이 커밋된 것.
+              // "본인 비밀번호 변경 완료"로 간주하고 플래그를 내린다.
+              // 관리자용 비밀번호 초기화(setUserPassword)는 이 훅 이후 라우트가
+              // 플래그를 다시 true로 세우므로 순상에 안전하다.
+              after: async (account) => {
+                if (!authMetaPool) return;
+                try {
+                  await authMetaPool.query(
+                    'UPDATE "user" SET "passwordChangeRequired" = false, "updatedAt" = now() WHERE id = $1',
+                    [account.userId]
+                  );
+                } catch (err) {
+                  console.error('[auth] passwordChangeRequired 해제 실패:', err);
+                }
+              },
+            },
           },
         },
       };

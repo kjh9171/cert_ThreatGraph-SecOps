@@ -108,18 +108,20 @@ flowchart LR
     UI <--> KB
   end
 
-  subgraph Edge["Vercel"]
-    CDN["Static CDN<br/>(dist/)"]
-    FN["Serverless Function<br/>api/index.ts (Express)"]
+  subgraph Edge["Docker Compose (로컬)"]
+    APP["app 컨테이너<br/>server.ts (Express + dist 정적 서빙)<br/>127.0.0.1:13100"]
+    DB[("Postgres 16<br/>127.0.0.1:15432<br/>better-auth · 감사 로그 · FORCE RLS")]
+    APP --> DB
   end
 
   GEMINI["Gemini API<br/>(@google/genai)"]
+  LLM["로컬 LLM (LM Studio/Strata)<br/>host.docker.internal:1235"]
 
-  UI -- "정적 자산" --> CDN
-  UI -- "JSON /api/*" --> FN
-  FN -- "프롬프트 + 구조화 스키마" --> GEMINI
-  GEMINI -- "구조화 JSON" --> FN
-  FN -- "정규화 이벤트 / 위협 모델 / 추론 결과" --> UI
+  UI -- "정적 자산 + JSON /api/*" --> APP
+  APP -- "프롬프트 + 구조화 스키마" --> GEMINI
+  GEMINI -- "구조화 JSON" --> APP
+  APP -- "LLM 프롬프트 (Copilot/판정)" --> LLM
+  APP -- "정규화 이벤트 / 위협 모델 / 추론 결과" --> UI
 ```
 
 ### 로컬 실행 모드 (단일 프로세스)
@@ -130,14 +132,18 @@ server.ts (Express)
  └─ 그 외    → Vite middleware (dev) 또는 dist 정적 서빙 (production)
 ```
 
-### 배포 모드 (Vercel)
+### 배포 모드 (Docker Compose)
 
 ```
-vercel.json
- ├─ build: vite build → dist/           → 정적 자산은 CDN
- ├─ rewrite /api/(.*) → /api           → api/index.ts (Serverless Function)
- └─ functions: api/index.ts { maxDuration: 60s, memory: 1024MB }
+docker-compose.yml
+ ├─ app  (threatgraph-app) → tsx server.ts :3000 → 호스트 127.0.0.1:13100
+ │    ├─ /api/*  → server/app.ts (API 라우트, better-auth 세션 쿠키)
+ │    └─ 그 외   → dist/ 정적 서빙 (SPA)
+ │    └─ entrypoint: 관리자 계정(tg_admin)으로 마이그레이션 → tg_app 권한 부여 → tg_app로 기동
+ └─ db   (threatgraph-db, Postgres 16) → 호스트 127.0.0.1:15432 (루프백 전용)
 ```
+
+> 두 포트 모두 `127.0.0.1` 바인딩이라 기존 로컬 서비스(3000/80/5432 등)와 충돌하지 않습니다.
 
 ### 로그 분석 데이터 흐름
 
@@ -166,7 +172,7 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 | Build | Vite 8, `@vitejs/plugin-react`, `@tailwindcss/vite` |
 | API | Node.js (≥20.19), Express 4 |
 | AI | Google Gemini (`@google/genai`), 구조화 JSON 출력(JSON Schema) |
-| 배포 | Vercel (Static CDN + Node Serverless Function) |
+| 배포 | Docker Compose (앱 컨테이너 + 로컬 Postgres 16, 루프백 포트 13100/15432) |
 | 품질 | `tsc --noEmit` 타입 검사, Vite 프로덕션 빌드 |
 
 ---
@@ -175,12 +181,14 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 
 ```
 .
-├── api/
-│   └── index.ts                  # Vercel Serverless Function 엔트리 (Express 앱 export)
-├── server.ts                     # 로컬 엔트리 (dev: Vite 미들웨어 / prod: dist 서빙)
+├── server.ts                     # 프로덕션 엔트리 (dev: Vite 미들웨어 / prod: dist 서빙) — Docker ENTRYPOINT
+├── docker/
+│   ├── entrypoint.sh             # 마이그레이션(tg_admin) → tg_app 권한 부여 → 앱 기동
+│   ├── grant-app-role.mjs        # 앱 계정(tg_app) 권한 부여 스크립트
+│   └── init-app-role.sh          # Postgres 초기화 훅 — 앱 계정 생성
 ├── server/
-│   ├── app.ts                    # API 앱 팩토리 — AI 엔드포인트 + v1 계약 API
-│   ├── auth.ts                   # Better Auth (local-dev/prod 분기)
+│   ├── app.ts                    # API 앱 팩토리 — AI 엔드포인트 + v1 계약 API + 사용자 관리
+│   ├── auth.ts                   # Better Auth (local-dev/prod 분기 + admin 플러그인)
 │   ├── authMiddleware.ts         # 인증 미들웨어
 │   ├── db/
 │   │   ├── schema.sql            # Neon Postgres 타깃 스키마 (RLS)
@@ -219,12 +227,15 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 │   │   ├── LogCollectionView.tsx      # 수집기 설정 · 수집 파이프라인
 │   │   ├── DetectionKillChainView.tsx # 로그 분석 · 킬체인 관제
 │   │   ├── ThreatModelingView.tsx     # 위협 모델링 · DevSecOps 체크리스트
-│   │   └── OntologyExplorer.tsx       # 온톨로지 탐색 · STIX 2.1
+│   │   ├── OntologyExplorer.tsx       # 온톨로지 탐색 · STIX 2.1
+│   │   ├── SettingsView.tsx           # 설정 · 사용자 및 권한(초대/역할/비밀번호/삭제)
+│   │   ├── ChangePasswordModal.tsx    # 본인 비밀번호 변경(초대 초기 비밀번호 강제 변경 포함)
+│   │   └── ...
 │   ├── data/
 │   │   └── knowledgeBase.ts      # 온톨로지/시그마/자산/수집기/시드 데이터 (약 1.9k lines)
 │   └── types/
 │       └── security.ts          # 도메인 타입 (Event, KillChain, ThreatModel, STIX …)
-├── vercel.json                   # Vercel 빌드 · 리라이트 · 함수 설정
+├── docker-compose.yml            # 앱 + Postgres 16 로컬 배포 (루프백 13100/15432)
 ├── vite.config.ts                # React + Tailwind v4 + '@' alias
 ├── tsconfig.json
 ├── package.json
@@ -261,7 +272,7 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 
 ## 6. API 명세
 
-Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.app`
+Base URL: 로컬 `http://localhost:3000`, Docker 배포 시 `http://localhost:13100` (또는 터널 도메인 `https://soc.certlab.work`)
 
 ### `GET /api/health`
 서버 상태 확인.
@@ -587,17 +598,43 @@ AI Copilot 대화형 질의 — 로컬 LLM(루프백 전용 OpenAI 호환 엔드
   `127.0.0.1:1235`; Strata `8080` 사용 시 `COPILOT_LLM_DISABLE_THINKING=true` 권장).
 - 회귀 테스트: `tests/copilot-llm.test.ts`(401/인용 성공·폐기/503 수렴/비루프백 거부/400/클라이언트 분기).
 
+### 사용자 및 권한 관리 (admin 전용) [Docker/better-auth 모드 전용]
+
+설정 화면의 `사용자 및 권한` 탭에서 동작하며, 서버는 better-auth(`DATABASE_URL` 설정
+시) 모드에서만 활성화됩니다. 모든 엔드포인트는 세션 인증 + `role === 'admin'` +
+테넌트 스코프 SQL(`WHERE "tenantId" = req.auth.tenantId`)로 보호됩니다.
+local-dev 모드에서는 503을 반환합니다.
+
+| 메서드·경로 | 설명 | 주요 오류 |
+| --- | --- | --- |
+| `GET /api/v1/users` | 자기 테넌트 사용자 목록(이름·이메일·역할·상태·비밀번호 변경 필요 여부·마지막 로그인) | 401/403/503 |
+| `POST /api/v1/users` | 초대 — `{ name, email, role, password }` 로 계정 생성 + 역할·테넌트 부여 + `passwordChangeRequired=true` 설정. 비밀번호 해싱은 better-auth `signUpEmail`에 위임 | 400(검증)/409(이메일 중복) |
+| `PATCH /api/v1/users/:userId/role` | 역할 변경 — `{ role: 'ADMIN'\\|'ANALYST'\\|'VIEWER' }`. 자기 자신 강등·마지막 관리자 강등 차단 | 400/403(자기 강등·최종 관리자)/404 |
+| `POST /api/v1/users/:userId/password` | 비밀번호 초기화 — `{ password }` 지정 또는 생략 시 서버 생성(20자, 4문자 클래스 보장)해 `generatedPassword`로 **1회** 반환. 모든 세션 무효화(`revokeUserSessions`) + `passwordChangeRequired=true` 재설정 | 400(10~128자 검증)/404 |
+| `DELETE /api/v1/users/:userId` | 사용자 삭제 — 계정·세션은 FK CASCADE로 함께 정리. 자기 자신·마지막 관리자 삭제 차단 | 400/403/404 |
+
+- 초대/초기화된 사용자는 첫 로그인 시 `passwordChangeRequired` 플래그가 true로
+  유지되어 화면이 **본인 비밀번호 변경**을 강제 안내합니다. 본인이 `change-password`
+  성공 시 서버 훅이 플래그를 해제합니다.
+- 모든 변경(초대·역할 변경·비밀번호 초기화·삭제)은 RLS 테넌트 스코프로 감사 로그에
+  기록됩니다(`user_invite` / `user_role_change` / `user_password_reset` / `user_delete`).
+- 비밀번호 정책: 10~128자(better-auth `minPasswordLength`와 동일). 평문은 저장하지
+  않으며, 관리자 초기화 시 반환값도 재조회 불가입니다.
+- 회귀 테스트: `tests/user-admin.test.ts`(미인증 401 / analyst·viewer 403 / local-dev 503).
+
 ### 오류 응답
 
 | HTTP | 의미 |
 | --- | --- |
 | 400 | 입력 누락/검증 실패 |
-| 403 | Gemini API 키 인증 실패 |
-| 404 | 온톨로지에 없는 기법 ID |
+| 401 | 세션 없음/만료 |
+| 403 | 역할(RBAC) 권한 없음 또는 금지된 자기 대상 작업 |
+| 404 | 리소스 없음(온톨로지에 없는 기법 ID / 테넌트 내 사용자 없음) |
+| 409 | 중복 리소스(초대 이메일 중복) |
 | 429 | Gemini 요청 한도 또는 문의 접수 rate limit 초과 |
 | 500 | 분석 엔진 내부 오류 |
 | 502 | Telegram 문의 알림 전송 실패 |
-| 503 | Telegram 문의 알림 채널 미구성 |
+| 503 | 외부 채널 미구성(Telegram / better-auth 사용자 관리) |
 
 > `GEMINI_API_KEY`가 없으면 로그 분석은 Sigma/휴리스틱, 위협 모델링과 ATT&CK↔CAPEC 추론은
 > 로컬 온톨로지 폴백으로 응답합니다. 키가 있으면 Gemini 정밀 분석이 우선 사용됩니다.
@@ -634,7 +671,7 @@ npm run lint
 | 모드 | 실행 | 초기 데이터 |
 | --- | --- | --- |
 | 개발(Demo) | `npm run dev` | 테스트용 시드 이벤트·배치·로그 소스 + `DEMO DATA` 배지 |
-| 운영(Production) | `npm run build && npm start` 또는 Vercel | 시드 없음. 업로드/분석된 로그만 표시 |
+| 운영(Production) | `npm run build && npm start` 또는 Docker Compose | 시드 없음. 업로드/분석된 로그만 표시 |
 
 프로덕션 번들에서는 `INITIAL_EVENTS`, `DEFAULT_LOG_COLLECTORS`, `REALTIME_STREAM_SAMPLES` 등
 데모 데이터가 기본 상태로 표시되지 않는다(`import.meta.env.DEV` 분기). 따라서 배포 서비스에는
@@ -655,40 +692,41 @@ npm run lint
 
 ---
 
-## 8. Vercel 배포
+## 8. Docker Compose 배포 (로컬)
 
-### 방법 A. Git 연동 (권장)
+Vercel 대신 로컬 Docker Compose로 배포합니다. 앱(`server.ts` 단일 프로세스 +
+`dist` 정적 서빙)과 로컬 Postgres를 함께 기동하며, 호스트 포트는 다른 로컬
+서비스와 충돌하지 않는 루프백 전용 포트를 사용합니다.
 
-1. [vercel.com/new](https://vercel.com/new) → GitHub 저장소 `kjh9171/cert_ThreatGraph-SecOps` Import
-2. Framework Preset: **Vite** (자동 감지)
-3. Build Command `npm run build`, Output Directory `dist` (자동 감지)
-4. **Environment Variables**: `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` 등록 (Production / Preview / Development)
-5. Deploy
-
-### 방법 B. Vercel CLI
+| 서비스 | 컨테이너 포트 | 호스트 포트 |
+| --- | --- | --- |
+| app (`threatgraph-app`) | 3000 | `127.0.0.1:13100` (`APP_HOST_PORT`) |
+| db (`threatgraph-db`, Postgres 16) | 5432 | `127.0.0.1:15432` (`DB_HOST_PORT`) |
 
 ```bash
-npm i -g vercel
-vercel          # 프로젝트 링크 및 프리뷰 배포
-vercel --prod   # 프로덕션 배포
+# 1) 환경 변수 (.env) — GEMINI_API_KEY, TELEGRAM_* 등 시크릿 설정
+cp .env.example .env
+
+# 2) 빌드 및 실행
+docker compose up -d --build
+
+# 3) 확인
+docker compose ps
+curl http://localhost:13100/api/health   # 세션 쿠키와 함께 호출 (미인증 시 401)
 ```
 
-`vercel.json`이 빌드·정적 출력·API 리라이트·함수 리소스를 정의합니다.
+브라우저에서 `http://localhost:13100` 접속. 종료는 `docker compose down`,
+데이터까지 초기화하려면 `docker compose down -v`를 실행합니다.
 
-```json
-{
-  "framework": "vite",
-  "buildCommand": "npm run build",
-  "outputDirectory": "dist",
-  "functions": { "api/index.ts": { "maxDuration": 60, "memory": 1024 } },
-  "rewrites": [{ "source": "/api/(.*)", "destination": "/api" }]
-}
-```
-
-> **참고**
+> **동작 방식**
+> - 앱 진입점(`docker/entrypoint.sh`)이 관리자 계정으로 마이그레이션을 적용한 뒤
+>   앱 전용 계정 `tg_app`(테이블 비소유자·비슈퍼유저)에 권한을 부여하고, 앱은
+>   그 계정으로 접속해 FORCE RLS 테넌트 격리가 실제로 강제됩니다.
+> - Docker 환경에서는 `.env`의 Neon `DATABASE_URL`을 사용하지 않고 로컬
+>   Postgres를 사용하며, `BETTER_AUTH_URL`은 `https://soc.certlab.work`를 기본값으로
+>   하고 로컬 `http://localhost:13100`도 신뢰 오리진에 포함합니다 (`TG_BETTER_AUTH_URL`로 교체 가능).
+> - 호스트 LM Studio(`1235`)/Strata(`8080`) LLM은 `host.docker.internal`로 연결합니다.
 > - `GEMINI_API_KEY`는 서버 측 환경 변수로만 사용되며 클라이언트 번들에 포함되지 않습니다.
-> - Gemini 호출은 분석량·모델에 따라 수십 초가 걸릴 수 있어 함수 `maxDuration`을 60초로 설정했습니다.
-> - 로컬 `npm run preview`(순수 정적 프리뷰)에서는 API가 동작하지 않습니다. API까지 확인하려면 `npm run dev` 또는 `npm start`를 사용하세요.
 
 ---
 
@@ -726,8 +764,8 @@ vercel --prod   # 프로덕션 배포
 
 ### 운영(멀티테넌시) 전환 시 추가 필요 사항
 
-- 사용자 인증/인가 (OIDC + RBAC: analyst / responder / admin)
-- 테넌트별 데이터 격리 및 감사 로그
+- ~~사용자 인증/인가~~ — better-auth 세션 + RBAC(admin/analyst/viewer) + 테넌트 스코프로 1차 적용됨. OIDC SSO는 여지
+- ~~테넌트별 데이터 격리 및 감사 로그~~ — FORCE RLS + 감사 로그 적용됨
 - 로그 저장소(예: ClickHouse / S3 + OpenSearch)와 보존 정책
 - 비밀 관리(KMS/Vault), 전송·저장 암호화
 - API 요청 속도 제한 및 비용 가드레일

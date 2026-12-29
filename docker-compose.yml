@@ -1,0 +1,86 @@
+# ThreatGraph SecOps — 로컬 Docker Compose 배포 (Vercel 대체)
+#
+# 포트 할당 (호스트에서 이미 사용 중인 3000/5432/5433/6379/8080/1235/8899와 충돌 없음):
+#   app: 컨테이너 3000  → 호스트 127.0.0.1:13100 (APP_HOST_PORT)
+#   db : 컨테이너 5432  → 호스트 127.0.0.1:15432 (DB_HOST_PORT)
+# 호스트 바인딩은 루프백 전용이라 방화벽 노출이 없다. 컨테이너 내부 포트는
+# 서비스 간 중복이 없으며(3000 ≠ 5432) 컨테이너 네트워크로 격리된다.
+
+name: threatgraph-secops
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: threatgraph-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${TG_DB_NAME:-threatgraph}
+      POSTGRES_USER: ${TG_DB_ADMIN_USER:-tg_admin}
+      POSTGRES_PASSWORD: ${TG_DB_ADMIN_PASSWORD:-threatgraph-admin-local}
+      # 앱 전용 역할(tg_app) 비밀번호 — init 스크립트가 비소유자 역할로 생성한다.
+      TG_APP_PASSWORD: ${TG_DB_APP_PASSWORD:-threatgraph-app-local}
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-15432}:5432"
+    volumes:
+      - threatgraph_pgdata:/var/lib/postgresql/data
+      - ./docker/init-app-role.sh:/docker-entrypoint-initdb.d/10-create-app-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: threatgraph-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Telegram/Gemini 등 시크릿은 .env에서 주입한다(없으면 무시).
+    # DATABASE_URL/BETTER_AUTH_URL은 아래 environment가 env_file보다 우선한다.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      # DB 접속 정보 — entrypoint가 관리자/앱 접속 문자열을 조립한다.
+      # 비밀번호는 접속 URL에 내장되므로 영숫자로 설정할 것.
+      TG_DB_NAME: ${TG_DB_NAME:-threatgraph}
+      TG_DB_ADMIN_USER: ${TG_DB_ADMIN_USER:-tg_admin}
+      TG_DB_ADMIN_PASSWORD: ${TG_DB_ADMIN_PASSWORD:-threatgraph-admin-local}
+      TG_DB_APP_USER: tg_app
+      TG_DB_APP_PASSWORD: ${TG_DB_APP_PASSWORD:-threatgraph-app-local}
+      # 공개 도메인(Cloudflare Tunnel 경유 soc.certlab.work) 로그인을 기본값으로 한다.
+      # BETTER_AUTH_URL이 http://localhost면 터널 경유 요청이 Invalid origin(403)으로 거부된다.
+      # 로컬 http://localhost:${APP_HOST_PORT} 접속도 신뢰 오리진에 함께 허용한다.
+      BETTER_AUTH_URL: ${TG_BETTER_AUTH_URL:-https://soc.certlab.work}
+      BETTER_AUTH_TRUSTED_ORIGINS: ${TG_BETTER_AUTH_TRUSTED_ORIGINS:-https://soc.certlab.work,http://localhost:13100}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-${AUTH_SECRET:-}}
+      # 호스트 LM Studio(1235) 기본. Strata(8080) 사용 시 .env에서 교체:
+      #   COPILOT_LLM_ENDPOINT=http://host.docker.internal:8080/v1/chat/completions
+      #   LLM_VERDICT_ENDPOINT=http://host.docker.internal:8080/v1/chat/completions
+      COPILOT_LLM_ENDPOINT: ${COPILOT_LLM_ENDPOINT:-http://host.docker.internal:1235/v1/chat/completions}
+      LLM_VERDICT_ENDPOINT: ${LLM_VERDICT_ENDPOINT:-http://host.docker.internal:1235/v1/chat/completions}
+    ports:
+      - "127.0.0.1:${APP_HOST_PORT:-13100}:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+volumes:
+  threatgraph_pgdata:

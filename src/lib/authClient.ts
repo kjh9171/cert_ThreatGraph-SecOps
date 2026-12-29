@@ -17,6 +17,8 @@ export interface AuthClientUser {
   name?: string;
   role?: string;
   tenantId?: string;
+  /** 관리자 초대/비밀번호 초기화 이후 "본인 비밀번호로 변경 필요" 플래그(서버 소유 필드). */
+  passwordChangeRequired?: boolean;
 }
 
 export interface AuthClientSession {
@@ -69,6 +71,30 @@ export async function signOut(): Promise<void> {
     credentials: 'include',
     headers: JSON_HEADERS,
   });
+}
+
+/**
+ * [사용자 관리] 본인 비밀번호 변경 — better-auth change-password 엔드포인트.
+ * 현재 비밀번호 검증 후 새 비밀번호로 교체하며, 성공 시 서버가
+ * passwordChangeRequired 플래그를 자동 해제한다(계정 갱신 훅).
+ * 실패 시 Error를 던진다 — 모달에서 사용자에게 노출.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  const res = await fetch('/api/auth/change-password', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions: false }),
+  });
+  if (res.status === 401) {
+    throw new Error('현재 비밀번호가 올바르지 않습니다.');
+  }
+  if (res.status === 403) {
+    throw new Error('요청이 차단되었습니다(세션/출처 검증 실패). 페이지를 새로 고침 후 다시 시도하세요.');
+  }
+  if (!res.ok) {
+    throw new Error(`비밀번호 변경에 실패했습니다 (HTTP ${res.status}).`);
+  }
 }
 
 /** 테넌트 스코프 지속성 API — 이벤트 저장/조회 (POST/GET /api/persist/events). */

@@ -406,6 +406,8 @@ export interface AppUser {
   status: UserStatus;
   failedLogins: number;
   lastLoginAt: string | null;
+  /** [사용자 관리] 관리자 초대/비밀번호 초기화 후 본인 비밀번호 변경 필요 여부(서버 모드). */
+  mustChangePassword?: boolean;
 }
 
 export interface AuditLogEntry {

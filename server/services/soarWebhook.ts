@@ -60,7 +60,14 @@ export function buildSoarWebhookPayload(
 }
 
 function isLoopbackHost(host: string): boolean {
-  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  // host.docker.internal은 Docker에서 호스트 루프백을 가리키므로 로컬 호스트로 취급한다.
+  return (
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host === 'host.docker.internal'
+  );
 }
 
 /** 사설/링크로컬/예약 IP 리터럴인가 — DNS 이름은 대상이 아니다. */
