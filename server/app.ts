@@ -52,6 +52,8 @@ import {
 import { generateCopilotAnswer, validateCopilotAskBody } from './services/copilotLlm.ts';
 // [Phase 2] SOAR 실행 웹훅 — 감사 기록 성공 후 fire-and-forget 통지.
 import { buildSoarWebhookPayload, notifySoarExecution } from './services/soarWebhook.ts';
+// [Phase 2] SOAR 실커넥터 어댑터 — 운영자 인프라 엔드포인트 위임(잔여 ②).
+import { executeSoarConnector } from './services/soarConnector.ts';
 // [F07] 인증/인가 — 테넌트 ID는 검증된 세션에서만 도출한다.
 import {
   getBetterAuth,
@@ -2404,6 +2406,8 @@ ${capecCatalog}
   //   커넥터 미배선 상태에서 connectorStatus='pending'으로 정직 표기한다.
   // - [Phase 2] 감사 기록 성공 후 SOAR_WEBHOOK_URL(운영자 설정)로 실행/실패를
   //   통지한다(fire-and-forget — 웹훅 장애가 실행 응답을 바꾸지 않는다).
+  // - [Phase 2] SOAR_CONNECTOR_URL 설정 시 notify_telegram 외 액션을 운영자
+  //   커넥터 엔드포인트에 위임한다(성공 sent / 실패 failed+502). 미설정이면 pending 유지.
   // =========================================================================
   app.post('/api/v1/soar/execute', requireRole('admin'), async (req, res) => {
     const tenantId = tenantIdOf(req);
@@ -2517,6 +2521,38 @@ ${capecCatalog}
       approvedBy: req.auth?.email ?? '',
       executedAt,
     };
+
+    // [Phase 2] 실커넥터 어댑터 — notify_telegram 외 액션은 운영자 커넥터
+    // 엔드포인트에 실제 반영을 위임한다. 미설정이면 attempted=false라 아래
+    // pending 기록이 그대로 남고, 설정됐는데 실패하면 telegram과 동일하게
+    // failed 기록 + 502로 보고한다(반영 안 된 실행을 성공으로 표기하지 않음).
+    if (soarAction !== 'notify_telegram') {
+      const connectorResult = await executeSoarConnector(record, tenantId);
+      if (connectorResult.attempted && connectorResult.ok) {
+        record.connectorStatus = 'sent';
+      } else if (connectorResult.attempted) {
+        record.status = 'failed';
+        record.connectorStatus = 'failed';
+        try {
+          await getPersistStore().writeAudit(tenantId, {
+            actorEmail: req.auth?.email ?? '',
+            action: SOAR_AUDIT_ACTION_PREFIX,
+            target,
+            detail: { ...record, error: connectorResult.error ?? '' },
+          });
+        } catch (err) {
+          console.error('[soar/execute] 커넥터 실패 기록 감사 로그 기록 실패:', err);
+        }
+        void notifySoarExecution(buildSoarWebhookPayload(record, tenantId));
+        res.status(502).json({
+          ok: false,
+          error: connectorResult.error ?? 'SOAR 커넥터 실행에 실패했습니다.',
+          execution: record,
+        });
+        return;
+      }
+    }
+
     try {
       await getPersistStore().writeAudit(tenantId, {
         actorEmail: req.auth?.email ?? '',
