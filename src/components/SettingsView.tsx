@@ -37,6 +37,10 @@ interface Props {
   assetCriticality: Record<string, number>;
   onSaveAssetCriticality: (map: Record<string, number>) => void;
   auditLogs: AuditLogEntry[];
+  /** [운영 시뮬레이션] 프로덕션 admin 전용 토글 노출 여부(데모 모드에선 false) */
+  simulationAvailable?: boolean;
+  simulationActive?: boolean;
+  onToggleSimulation?: () => void;
   notify: (msg: string) => void;
   notifyError?: (msg: string) => void;
 }
@@ -162,6 +166,30 @@ export const SettingsView: React.FC<Props> = (props) => {
 
   return (
     <div className="space-y-5 text-[15px]">
+      {/* [운영 시뮬레이션] 프로덕션 admin이 로컬 데모 시드로 전 메뉴를 확인하는 토글 */}
+      {props.simulationAvailable ? (
+        <section className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/30">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-amber-900 dark:text-amber-100">
+                운영 시뮬레이션 (관리자 전용)
+              </h3>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-amber-800 dark:text-amber-200/80">
+                로컬 데모와 같은 수집 로그·수집기·사용자/감사 샘플 데이터를 이 브라우저에만
+                불러와 수집·분석·대응·지식·설정 전 메뉴를 확인할 수 있습니다. 서버에 저장되지
+                않으며, 종료하면 저장된 실제 데이터로 돌아갑니다.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => props.onToggleSimulation?.()}
+              className="ml-auto shrink-0 rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700"
+            >
+              {props.simulationActive ? '시뮬레이션 종료' : '시뮬레이션 데이터 불러오기'}
+            </button>
+          </div>
+        </section>
+      ) : null}
       {/* 현재 설정 요약 헤더 */}
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">

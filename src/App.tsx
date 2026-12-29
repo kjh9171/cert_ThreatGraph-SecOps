@@ -5,6 +5,7 @@ import {
   BrainCircuit,
   Database,
   FileText,
+  FlaskConical,
   GitBranch,
   Grid,
   LayoutDashboard,
@@ -92,6 +93,7 @@ import { secopsFetch } from './lib/api-client';
 import { maskSensitive, planGoldBatchPromotion, sha256Hex, buildStixBundle, type GoldBatchCandidate } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
+import { canUseSimulation } from './lib/simulationMode';
 import { SecOpsDashboard } from './components/SecOpsDashboard';
 const IngestionStatusView = lazy(() =>
   import('./components/IngestionStatusView').then((m) => ({ default: m.IngestionStatusView }))
@@ -433,6 +435,38 @@ export default function App() {
   // 서버의 requireRole('admin')이 1차 방어선이고, 이 프론트엔드 판정은 UI 게이트(2차) 전용이다.
   const isAdmin = DEMO_MODE || session?.user.role?.toLowerCase() === 'admin';
 
+  // [운영 시뮬레이션] 프로덕션에서 admin이 로컬 데모와 같은 시드 데이터로 전 메뉴를
+  // 확인하는 일회성 모드. 클라이언트 상태에만 적용하며 서버에 영속화하지 않는다
+  // (아래 이벤트/라벨 지속성 효과의 simulationActive 가드 참조). 종료 시 실제
+  // 저장 데이터로 재수화한다. 데모 모드는 상시 시드라 토글 자체가 없다.
+  const [simulationActive, setSimulationActive] = useState(false);
+  const canSimulate = canUseSimulation(DEMO_MODE, isAdmin);
+  const handleToggleSimulation = () => {
+    if (simulationActive) {
+      setSimulationActive(false);
+      setEvents([]);
+      setBatches([]);
+      setCollectors([]);
+      setAuditLogs([]);
+      setApiKeys([]);
+      setAppUsers([]);
+      // 빈 상태가 영속화되지 않도록 하이드레이션 중으로 표시한 뒤 실제 데이터를 다시 읽는다.
+      setIsHydrating(true);
+      setAuthEpoch((epoch) => epoch + 1);
+      notify('시뮬레이션을 종료하고 저장된 실제 데이터로 돌아갑니다.');
+      return;
+    }
+    const seed = getDemoSeedData();
+    setEvents(seed.events);
+    setBatches(seed.batches);
+    setCollectors(DEFAULT_LOG_COLLECTORS);
+    setAuditLogs(MOCK_AUDIT_LOGS);
+    setApiKeys(MOCK_API_KEYS);
+    setAppUsers(MOCK_USERS);
+    setSimulationActive(true);
+    notify('시뮬레이션 데이터를 불러왔습니다. 실제 운영 데이터가 아닙니다.');
+  };
+
   // [F07+F08] 세션 복원 + 테넌트 스코프 데이터 하이드레이션.
   // 로그인 후 새로고침하면 서버에 저장된 이벤트/라벨을 다시 불러온다("새로고침
   // 후 유지" 완료 조건). 실패 시 빈 상태로 진입한다(페일 세이프 — 데이터 없음).
@@ -500,7 +534,8 @@ export default function App() {
 
   // [F08] 이벤트 지속성 저장 — 디바운스(1.5s), 최신 1000건만 전송(서버 한도와 동일).
   useEffect(() => {
-    if (DEMO_MODE || !session || isHydrating) return;
+    // simulationActive: 시뮬레이션 시드는 서버에 절대 저장하지 않는다(운영 테넌트 오염 방지).
+    if (DEMO_MODE || !session || isHydrating || simulationActive) return;
     const timer = setTimeout(() => {
       void import('./lib/authClient')
         .then(({ persistEvents }) =>
@@ -511,18 +546,18 @@ export default function App() {
         .catch((err) => console.error('[F08] 이벤트 저장 실패:', err));
     }, 1500);
     return () => clearTimeout(timer);
-  }, [events, session, isHydrating]);
+  }, [events, session, isHydrating, simulationActive]);
 
   // [F08] 라벨 지속성 저장 — 디바운스(1.5s).
   useEffect(() => {
-    if (DEMO_MODE || !session || isHydrating) return;
+    if (DEMO_MODE || !session || isHydrating || simulationActive) return;
     const timer = setTimeout(() => {
       void import('./lib/authClient')
         .then(({ persistLabels }) => persistLabels(labelOverrides))
         .catch((err) => console.error('[F08] 라벨 저장 실패:', err));
     }, 1500);
     return () => clearTimeout(timer);
-  }, [labelOverrides, session, isHydrating]);
+  }, [labelOverrides, session, isHydrating, simulationActive]);
 
   /** [F07] 로그아웃 — 서버 세션을 무효화하고 클라이언트 상태를 초기화한다. */
   const handleSignOut = async () => {
@@ -587,6 +622,15 @@ export default function App() {
     if (!DEMO_MODE) return null;
     return synthesizePipelineStatus({ events, executions: soarExecutions });
   }, [events, soarExecutions]);
+
+  // [운영 시뮬레이션] 시드 이벤트 기준으로 파이프라인 상태를 합성한다(서버 상태는
+  // 실제 영속 데이터 기준이라 시드를 반영하지 못하므로 데모와 동일한 규칙을 쓴다).
+  const effectivePipelineStatus = useMemo(() => {
+    if (simulationActive) {
+      return synthesizePipelineStatus({ events, executions: soarExecutions });
+    }
+    return DEMO_MODE ? demoPipelineStatus : pipelineStatus;
+  }, [simulationActive, events, soarExecutions, demoPipelineStatus, pipelineStatus]);
 
   /** SOAR 실행 승인 확인 — 프로덕션은 API 호출(admin+approved 게이트), 데모는 시뮬레이션 기록. */
   const handleSoarConfirm = async (note: string) => {
@@ -1646,6 +1690,25 @@ export default function App() {
               </div>
             }
           >
+          {simulationActive && (
+            <div
+              className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+              role="status"
+            >
+              <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                <strong>시뮬레이션 데이터 표시 중</strong> — 실제 운영 데이터가 아닙니다. 서버에
+                저장되지 않으며, SOAR 실행을 승인하면 감사 기록은 실제로 남습니다.
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleSimulation}
+                className="ml-auto shrink-0 rounded-md border border-amber-400 bg-white px-2 py-1 font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-slate-800"
+              >
+                시뮬레이션 종료
+              </button>
+            </div>
+          )}
           {detailId ? (
             <DetectionDetailPage
               event={platformEvents.find((e) => e.id === detailId) ?? null}
@@ -1659,7 +1722,7 @@ export default function App() {
             <div className="space-y-4">
               {/* [Phase 1] 6단계 데이터 흐름 파이프라인 상태 바 — 스테이지 클릭 → 해당 메뉴 이동 */}
               <PipelineStatusBar
-                status={DEMO_MODE ? demoPipelineStatus : pipelineStatus}
+                status={effectivePipelineStatus}
                 onRefresh={() => {
                   void refreshPipelineData();
                 }}
@@ -1703,7 +1766,7 @@ export default function App() {
               collectors={collectors}
               range={globalRange}
               rangeLabel={RANGE_LABEL[globalRange]}
-              pipelineStatus={DEMO_MODE ? demoPipelineStatus : pipelineStatus}
+              pipelineStatus={effectivePipelineStatus}
               onToggleCollector={(id, enabled) => { setCollectors((prev) => prev.map((c) => (c.id === id ? { ...c, enabled } : c))); notify(enabled ? '수집기를 재개했습니다.' : '수집기를 일시정지했습니다.'); }}
               onNavigateToConfig={() => navigateTo('log-collection')}
               notify={notify}
@@ -1752,6 +1815,9 @@ export default function App() {
               assetCriticality={assetCriticality}
               onSaveAssetCriticality={(map) => { addAudit('ASSET_CRITICALITY_UPDATE', 'asset_criticality', JSON.stringify(assetCriticality), JSON.stringify(map)); setAssetCriticality(map); notify('자산 중요도를 저장했습니다. Risk Score가 재계산됩니다.'); }}
               auditLogs={auditLogs}
+              simulationAvailable={canSimulate}
+              simulationActive={simulationActive}
+              onToggleSimulation={handleToggleSimulation}
               notify={notify}
               notifyError={(msg) => setToast({ type: 'error', message: msg })}
             />
