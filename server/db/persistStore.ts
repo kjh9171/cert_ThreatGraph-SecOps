@@ -10,6 +10,7 @@
  *    아래 JSON 파일에 원자적으로 기록한다. 서버 재시작 후에도 유지되며,
  *    "새로고침 후 분석 결과와 라벨 유지" 완료 조건을 로컬에서 검증한다.
  */
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Pool, type PoolClient } from 'pg';
@@ -28,6 +29,23 @@ export interface AuditEntry {
   detail?: Record<string, unknown>;
 }
 
+/** 감사 로그 조회 행 — PG audit_logs / 파일 스토어 레코드를 통일한 형태 */
+export interface AuditEntryRow {
+  id: string;
+  actorEmail: string;
+  action: string;
+  target: string;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface LoadAuditOptions {
+  /** 반환 최대 행 수(기본 50, 최대 1000) */
+  limit?: number;
+  /** action이 이 접두사로 시작하는 행만 반환 — LIKE 와일드카드(%,_)는 이스케이프된다 */
+  actionPrefix?: string;
+}
+
 export interface PersistStore {
   readonly kind: 'postgres' | 'file';
   saveEvents(tenantId: string, events: PersistedEvent[]): Promise<void>;
@@ -35,6 +53,8 @@ export interface PersistStore {
   saveLabels(tenantId: string, labels: Record<string, string>): Promise<void>;
   loadLabels(tenantId: string): Promise<Record<string, string>>;
   writeAudit(tenantId: string, entry: AuditEntry): Promise<void>;
+  /** 감사 로그 조회 — 테넌트 스코프, created_at 내림차순. */
+  loadAudit(tenantId: string, options?: LoadAuditOptions): Promise<AuditEntryRow[]>;
   /** 테넌트 보존 정책 조회/설정 */
   getRetention(tenantId: string): Promise<{ rawLogRetentionDays: number; auditRetentionYears: number }>;
   setRetention(
@@ -92,6 +112,27 @@ export function buildEventUpsertQuery(tenantId: string, events: PersistedEvent[]
     rows.join(', ') +
     ' ON CONFLICT (tenant_id, id) DO UPDATE SET payload = EXCLUDED.payload';
   return { text, values };
+}
+
+// ---------------------------------------------------------------------------
+// 감사 로그 조회 공용 헬퍼 (loadAudit 전용 — 회귀 테스트 대상)
+// ---------------------------------------------------------------------------
+
+const AUDIT_LIMIT_DEFAULT = 50;
+const AUDIT_LIMIT_MAX = 1000;
+
+/** 조회 한도를 정수 [1, 1000]으로 정규화한다. */
+export function normalizeAuditLimit(limit?: number): number {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) return AUDIT_LIMIT_DEFAULT;
+  return Math.max(1, Math.min(AUDIT_LIMIT_MAX, Math.floor(limit)));
+}
+
+/**
+ * LIKE 와일드카드(% · _ · \)를 역슬래시로 이스케이프한다.
+ * actionPrefix 검색이 와일드카드 주입으로 확장되는 것을 막는다(예: '%').
+ */
+export function escapeLikeWildcard(prefix: string): string {
+  return prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +235,52 @@ class PostgresPersistStore implements PersistStore {
         [tenantId, entry.actorEmail, entry.action, entry.target ?? '', JSON.stringify(entry.detail ?? {})]
       )
     );
+  }
+
+  async loadAudit(tenantId: string, options: LoadAuditOptions = {}): Promise<AuditEntryRow[]> {
+    const limit = normalizeAuditLimit(options.limit);
+    const values: unknown[] = [tenantId, limit];
+    // 접두사 필터는 파라미터 바인딩($3)으로만 결합한다 — 문자열 결합 금지.
+    let prefixFilter = '';
+    if (typeof options.actionPrefix === 'string' && options.actionPrefix.length > 0) {
+      values.push(`${escapeLikeWildcard(options.actionPrefix)}%`);
+      prefixFilter = " AND action LIKE $3 ESCAPE '\\'";
+    }
+    return this.withTenant(tenantId, async (client) => {
+      const result = await client.query(
+        `SELECT id, actor_email, action, target, detail, created_at
+         FROM audit_logs
+         WHERE tenant_id = $1${prefixFilter}
+         ORDER BY created_at DESC, id DESC
+         LIMIT $2`,
+        values
+      );
+      return (result.rows as Array<{
+        id: unknown;
+        actor_email: unknown;
+        action: unknown;
+        target: unknown;
+        detail: unknown;
+        created_at: unknown;
+      }>).map((row) => ({
+        id: typeof row.id === 'bigint' || typeof row.id === 'number' || typeof row.id === 'string'
+          ? String(row.id)
+          : '',
+        actorEmail: typeof row.actor_email === 'string' ? row.actor_email : '',
+        action: typeof row.action === 'string' ? row.action : '',
+        target: typeof row.target === 'string' ? row.target : '',
+        detail:
+          typeof row.detail === 'object' && row.detail !== null && !Array.isArray(row.detail)
+            ? (row.detail as Record<string, unknown>)
+            : {},
+        createdAt:
+          row.created_at instanceof Date
+            ? row.created_at.toISOString()
+            : typeof row.created_at === 'string'
+              ? row.created_at
+              : '',
+      }));
+    });
   }
 
   async getRetention(tenantId: string): Promise<{ rawLogRetentionDays: number; auditRetentionYears: number }> {
@@ -336,6 +423,33 @@ class FilePersistStore implements PersistStore {
     store.audit.push({ ...entry, tenantId, at: new Date().toISOString() });
     if (store.audit.length > 20_000) store.audit.splice(0, store.audit.length - 20_000);
     await this.persist();
+  }
+
+  async loadAudit(tenantId: string, options: LoadAuditOptions = {}): Promise<AuditEntryRow[]> {
+    const limit = normalizeAuditLimit(options.limit);
+    const store = await this.load();
+    const matched = store.audit
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => entry.tenantId === tenantId)
+      .filter(
+        ({ entry }) =>
+          typeof options.actionPrefix !== 'string' ||
+          options.actionPrefix.length === 0 ||
+          entry.action.startsWith(options.actionPrefix)
+      )
+      .reverse(); // push 순서 = 시간순 → 최근 항목이 먼저 오도록 반전
+    return matched.slice(0, limit).map(({ entry, index }) => ({
+      // [파일 스토어] id 컬럼이 없음 — 테넌트+시각+액션+타깃으로 결정론적 합성 ID를 만든다.
+      id: `file-audit-${createHash('sha256')
+        .update(`${tenantId}|${entry.at}|${entry.action}|${entry.target ?? ''}|${index}`)
+        .digest('hex')
+        .slice(0, 16)}`,
+      actorEmail: entry.actorEmail,
+      action: entry.action,
+      target: entry.target ?? '',
+      detail: entry.detail ?? {},
+      createdAt: entry.at,
+    }));
   }
 
   async getRetention(tenantId: string): Promise<{ rawLogRetentionDays: number; auditRetentionYears: number }> {

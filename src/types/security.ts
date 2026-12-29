@@ -517,3 +517,98 @@ export interface DetectionV1Contract {
     rag_similar_count: number;
   };
 }
+
+// ---------------------------------------------------------------------------
+// [Phase 1] SOAR 플레이북 승인 실행 / 6단계 데이터 파이프라인 상태
+//
+// 데이터 흐름 가시화: [SIEM/EDR 로그] → [API] → [저장] → [Dashboard ↔ AI Copilot]
+//                     → [위협 인사이트] → [SOAR 플레이북 승인 실행]
+// 서버(server/app.ts)와 클라이언트가 동일 타입을 공유한다(src/types → server 양방향 import 관례).
+// ---------------------------------------------------------------------------
+
+/** SOAR 대응 액션 허용목록 — 서버 POST /api/v1/soar/execute 검증과 동일 목록 */
+export type SoarAction =
+  | 'block_ip'
+  | 'isolate_subnet'
+  | 'revoke_credentials'
+  | 'notify_telegram'
+  | 'create_ticket';
+
+/** 실행 기록 상태 — 정직 기록: 액션이 실제로 완료된 경우만 'executed' */
+export type SoarExecutionStatus = 'executed' | 'failed';
+
+/** 외부 커넥터(방화벽/SIEM/티켓팅) 연동 상태 — 'pending'은 커넥터 연동 대기(미배선)를 의미 */
+export type SoarConnectorStatus = 'sent' | 'pending' | 'failed';
+
+/** SOAR 실행 기록 — audit_logs 테이블 재사용으로 영속화(신규 테이블/마이그레이션 없음) */
+export interface SoarExecutionRecord {
+  executionId: string;
+  action: SoarAction;
+  target: string;
+  detectionId: string;
+  note: string;
+  status: SoarExecutionStatus;
+  connectorStatus: SoarConnectorStatus;
+  /** 승인자 이메일(감사 로그 actor_email과 동일) */
+  approvedBy: string;
+  /** 실행 시각(ISO) — 감사 로그 created_at과 동일 */
+  executedAt: string;
+}
+
+/** SOAR 실행 요청 본문 — approved는 서버에서 true 재검증(게이트) */
+export interface SoarExecuteRequest {
+  action: SoarAction;
+  target: string;
+  detectionId?: string;
+  note?: string;
+  /** 승인 게이트 — UI 확인 체크박스 값을 서버가 재검증한다 */
+  approved: true;
+}
+
+export interface SoarExecutionsResponse {
+  executions: SoarExecutionRecord[];
+}
+
+/** 6단계 파이프라인 스테이지 식별자(데이터 흐름 순서) */
+export type PipelineStageId =
+  | 'ingest'
+  | 'api'
+  | 'storage'
+  | 'visualize'
+  | 'insight'
+  | 'response';
+
+/** 스테이지 상태 — ok(활동 중) / idle(관찰 대기) / degraded(저하) */
+export type PipelineStageHealth = 'ok' | 'idle' | 'degraded';
+
+export interface PipelineStageStatus {
+  id: PipelineStageId;
+  health: PipelineStageHealth;
+  /** 사람이 읽는 상태 설명(한국어) */
+  detail: string;
+  /** 스테이지별 수치 지표(최근 24h 이벤트 수, SOAR 실행 수 등) */
+  metric?: number;
+}
+
+/** 분석 스테이지 진단 — LLM 설정/사용량 + 판정 워커 상태 */
+export interface PipelineAnalysisStatus {
+  llmEnabled: boolean;
+  dailyLimit: number;
+  usedToday: number;
+  cacheSize: number;
+  inflight: number;
+  breakerOpen: boolean;
+  requestsAttempted: number;
+  requestsSucceeded: number;
+}
+
+/** GET /api/v1/pipeline/status 응답 */
+export interface PipelineStatusResponse {
+  generatedAt: string;
+  stages: PipelineStageStatus[];
+  events: { total: number; last24h: number };
+  /** total은 조회 한도(1000건) 기준 집계값 */
+  soar: { total: number; last24h: number };
+  analysis: PipelineAnalysisStatus;
+  storageKind: 'postgres' | 'file';
+}

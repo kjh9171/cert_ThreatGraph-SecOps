@@ -49,7 +49,9 @@ import type {
   LogCollectionBatch,
   LogCollectorConfig,
   NotificationConfig,
+  PipelineStatusResponse,
   RiskEngineConfig,
+  SoarExecutionRecord,
   ThreatModelResult,
   UserRole,
 } from './types/security';
@@ -80,6 +82,13 @@ const DataLabelingKBView = lazy(() =>
 );
 import { ContactInquiryModal } from './components/ContactInquiryModal';
 import { ServiceGuideModal } from './components/ServiceGuideModal';
+// [Phase 1] 6단계 데이터 흐름 가시화 — 파이프라인 상태 바 + AI Copilot 패널 + SOAR 승인 모달.
+import { PipelineStatusBar } from './components/PipelineStatusBar';
+import { CopilotPanel } from './components/CopilotPanel';
+import { SoarApprovalModal } from './components/SoarApprovalModal';
+import { synthesizePipelineStatus, type CopilotRecommendation } from './lib/copilot';
+import { executeSoarAction, fetchSoarExecutions, soarActionLabel } from './lib/soar';
+import { secopsFetch } from './lib/api-client';
 import { maskSensitive, planGoldBatchPromotion, sha256Hex, buildStixBundle, type GoldBatchCandidate } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
@@ -364,6 +373,12 @@ export default function App() {
   const [isAnalyzingLogs, setIsAnalyzingLogs] = useState(false);
   const [isContactOpen, setIsContactOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+  // [Phase 1] 6단계 파이프라인 상태 + SOAR 실행 이력 + 승인 모달 상태.
+  const [pipelineStatus, setPipelineStatus] = useState<PipelineStatusResponse | null>(null);
+  const [soarExecutions, setSoarExecutions] = useState<SoarExecutionRecord[]>([]);
+  const [soarDataLoading, setSoarDataLoading] = useState(false);
+  const [soarApproval, setSoarApproval] = useState<CopilotRecommendation | null>(null);
+  const [soarSubmitting, setSoarSubmitting] = useState(false);
   // [F11] 모바일 햄버거 메뉴(서랍) 열림 상태 — lg 미만 화면에서만 사용한다.
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
@@ -414,6 +429,9 @@ export default function App() {
   const [sessionChecked, setSessionChecked] = useState(DEMO_MODE);
   const [isHydrating, setIsHydrating] = useState(!DEMO_MODE);
   const [authEpoch, setAuthEpoch] = useState(0);
+  // [Phase 1] SOAR 실행 권한 — DEMO_MODE는 시뮬레이션 관리자, 프로덕션은 세션 역할로 판정.
+  // 서버의 requireRole('admin')이 1차 방어선이고, 이 프론트엔드 판정은 UI 게이트(2차) 전용이다.
+  const isAdmin = DEMO_MODE || session?.user.role?.toLowerCase() === 'admin';
 
   // [F07+F08] 세션 복원 + 테넌트 스코프 데이터 하이드레이션.
   // 로그인 후 새로고침하면 서버에 저장된 이벤트/라벨을 다시 불러온다("새로고침
@@ -533,6 +551,85 @@ export default function App() {
   const openContactModal = () => {
     setIsGuideOpen(false);
     setIsContactOpen(true);
+  };
+
+  // ── [Phase 1] 6단계 파이프라인 상태 + SOAR 승인 실행 ──────────────────────
+  // 데이터 흐름 가시화: 파이프라인 상태 바(대시보드 상단) + AI Copilot 패널(우측).
+  // 프로덕션: GET /api/v1/pipeline/status + GET /api/v1/soar/executions.
+  // DEMO_MODE: 로컬 이벤트/실행 이력으로 synthesizePipelineStatus 합성(API 호출 없음).
+
+  /** 파이프라인 상태 + SOAR 실행 이력 조회 — 실패해도 대시보드를 막지 않는다(페일 세이프). */
+  const refreshPipelineData = async () => {
+    if (DEMO_MODE) return;
+    setSoarDataLoading(true);
+    try {
+      const [status, executions] = await Promise.all([
+        secopsFetch<PipelineStatusResponse>('/api/v1/pipeline/status', {}, { timeoutMs: 10_000 }),
+        fetchSoarExecutions(20),
+      ]);
+      setPipelineStatus(status);
+      setSoarExecutions(executions);
+    } catch (err) {
+      console.error('[Phase 1] 파이프라인 상태 조회 실패:', err);
+    } finally {
+      setSoarDataLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (DEMO_MODE || !session) return;
+    void refreshPipelineData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, authEpoch]);
+
+  // DEMO_MODE 파이프라인 상태 — 로컬 이벤트/실행 이력으로 합성(서버와 동일 스테이지 규칙).
+  const demoPipelineStatus = useMemo(() => {
+    if (!DEMO_MODE) return null;
+    return synthesizePipelineStatus({ events, executions: soarExecutions });
+  }, [events, soarExecutions]);
+
+  /** SOAR 실행 승인 확인 — 프로덕션은 API 호출(admin+approved 게이트), 데모는 시뮬레이션 기록. */
+  const handleSoarConfirm = async (note: string) => {
+    const rec = soarApproval;
+    if (!rec) return;
+    setSoarSubmitting(true);
+    try {
+      if (DEMO_MODE) {
+        // 데모 모드: 클라이언트 시뮬레이션 — 외부 전송 없이 로컬 상태 + 감사 로그에만 기록.
+        const record: SoarExecutionRecord = {
+          executionId: `soar-demo-${Date.now()}-${soarExecutions.length}`,
+          action: rec.action,
+          target: rec.target,
+          detectionId: rec.evidenceEventIds[0] ?? '',
+          note,
+          status: 'executed',
+          connectorStatus: rec.action === 'notify_telegram' ? 'sent' : 'pending',
+          approvedBy: 'admin@certlab.work',
+          executedAt: new Date().toISOString(),
+        };
+        setSoarExecutions((prev) => [record, ...prev].slice(0, 20));
+        addAudit('SOAR_EXECUTE', `${rec.action} → ${rec.target}`, '승인 대기', '실행됨(데모 시뮬레이션)');
+        notify(`SOAR 액션 "${soarActionLabel(rec.action)}" 실행이 기록되었습니다(데모 시뮬레이션).`);
+      } else {
+        const record = await executeSoarAction({
+          action: rec.action,
+          target: rec.target,
+          detectionId: rec.evidenceEventIds[0] ?? '',
+          note,
+          approved: true,
+        });
+        setSoarExecutions((prev) =>
+          [record, ...prev.filter((item) => item.executionId !== record.executionId)].slice(0, 20)
+        );
+        notify(`SOAR 액션 "${soarActionLabel(record.action)}"이(가) 실행되고 감사 로그에 기록되었습니다.`);
+        void refreshPipelineData();
+      }
+      setSoarApproval(null);
+    } catch (err) {
+      setToast({ type: 'error', message: (err as Error).message || 'SOAR 실행에 실패했습니다.' });
+    } finally {
+      setSoarSubmitting(false);
+    }
   };
 
   useEffect(() => {
@@ -1559,20 +1656,47 @@ export default function App() {
               notify={notify}
             />
           ) : activeSection === 'dashboard' ? (
-            <SecOpsDashboard
-              events={platformEvents}
-              collectors={collectors}
-              riskCtx={riskCtx}
-              riskConfig={riskConfig}
-              onOpenAnalysis={(t) => navigateTo('analysis', t)}
-              onOpenXai={setGlobalXaiId}
-              onOpenDetection={openDetection}
-              onOpenAnalysisIp={(srcIp) => navigateWithFilter('analysis', { srcIp })}
-              globalWindowHours={RANGE_HOURS[globalRange]}
-              onGlobalWindowHoursChange={(hours) =>
-                setGlobalRange(hours === 24 ? '24h' : hours === 168 ? '7d' : 'all')
-              }
-            />
+            <div className="space-y-4">
+              {/* [Phase 1] 6단계 데이터 흐름 파이프라인 상태 바 — 스테이지 클릭 → 해당 메뉴 이동 */}
+              <PipelineStatusBar
+                status={DEMO_MODE ? demoPipelineStatus : pipelineStatus}
+                onRefresh={() => {
+                  void refreshPipelineData();
+                }}
+                onNavigateStage={navigateTo}
+              />
+              {/* [Phase 1] 대시보드 좌 + AI Copilot 우 — 단일 상태(이벤트/ORG 점수) 공유 */}
+              <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+                <SecOpsDashboard
+                  events={platformEvents}
+                  collectors={collectors}
+                  riskCtx={riskCtx}
+                  riskConfig={riskConfig}
+                  onOpenAnalysis={(t) => navigateTo('analysis', t)}
+                  onOpenXai={setGlobalXaiId}
+                  onOpenDetection={openDetection}
+                  onOpenAnalysisIp={(srcIp) => navigateWithFilter('analysis', { srcIp })}
+                  globalWindowHours={RANGE_HOURS[globalRange]}
+                  onGlobalWindowHoursChange={(hours) =>
+                    setGlobalRange(hours === 24 ? '24h' : hours === 168 ? '7d' : 'all')
+                  }
+                />
+                <div className="xl:sticky xl:top-4">
+                  <CopilotPanel
+                    events={platformEvents}
+                    org={platformOrg}
+                    executions={soarExecutions}
+                    loading={!DEMO_MODE && Boolean(session) && soarDataLoading}
+                    isAdmin={isAdmin}
+                    onExecuteRecommendation={(rec) => setSoarApproval(rec)}
+                    onRefresh={() => {
+                      void refreshPipelineData();
+                    }}
+                    onNavigate={(section) => navigateTo(section)}
+                  />
+                </div>
+              </div>
+            </div>
           ) : activeSection === 'ingestion' ? (
             <IngestionStatusView
               events={platformEvents}
@@ -1767,6 +1891,18 @@ export default function App() {
       <ContactInquiryModal
         open={isContactOpen}
         onClose={() => setIsContactOpen(false)}
+      />
+
+      {/* [Phase 1] SOAR 실행 승인 모달 — CopilotPanel Recommended Actions → 실행 게이트 */}
+      <SoarApprovalModal
+        recommendation={soarApproval}
+        submitting={soarSubmitting}
+        onClose={() => {
+          if (!soarSubmitting) setSoarApproval(null);
+        }}
+        onConfirm={(note) => {
+          void handleSoarConfirm(note);
+        }}
       />
 
       <XaiEvidenceDrawer
