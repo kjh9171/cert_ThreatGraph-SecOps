@@ -179,7 +179,26 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 │   └── index.ts                  # Vercel Serverless Function 엔트리 (Express 앱 export)
 ├── server.ts                     # 로컬 엔트리 (dev: Vite 미들웨어 / prod: dist 서빙)
 ├── server/
-│   └── app.ts                    # API 앱 팩토리 — 3개 AI 엔드포인트 + health
+│   ├── app.ts                    # API 앱 팩토리 — AI 엔드포인트 + v1 계약 API
+│   ├── auth.ts                   # Better Auth (local-dev/prod 분기)
+│   ├── authMiddleware.ts         # 인증 미들웨어
+│   ├── db/
+│   │   ├── schema.sql            # Neon Postgres 타깃 스키마 (RLS)
+│   │   ├── schema.timescale.sql  # TimescaleDB 타깃 스키마 (P4 스파이크 — audit_logs 하이퍼테이블)
+│   │   ├── persistStore.ts       # 테넌트 스코프 지속성 (postgres RLS / file)
+│   │   ├── migrate.ts            # 마이그레이션 러너 (MIGRATION_SCHEMA_FILE 선택)
+│   │   ├── rollback.ts           # 롤백 러너
+│   │   └── timescale_smoke.ts    # TimescaleDB 스파이크 실측 검증 (22 checks)
+│   ├── services/
+│   │   ├── telegramNotifier.ts   # 텔레그램 알림
+│   │   └── verdictWorker.ts      # [P3] LLM 판정 근거 워커 (cache-aside)
+│   └── utils/
+│       ├── llmQuota.ts           # [F09] 테넌트 LLM 쿼터
+│       ├── llmValidation.ts      # LLM 입력 검증
+│       └── piiMasker.ts          # PII 마스킹
+├── docs/
+│   └── spikes/
+│       └── P4-timescaledb.md     # TimescaleDB 이관 스파이크 리포트 (검증 22/22)
 ├── src/
 │   ├── App.tsx                   # 셸: 사이드바 내비게이션, KPI 스트립, 다크 모드
 │   ├── main.tsx
@@ -200,6 +219,19 @@ Gemini 시맨틱 분류 (ATT&CK / CAPEC / CWE / 심각도 / 신뢰도)
 ├── package.json
 └── .env.example
 ```
+
+### DB 스키마와 TimescaleDB 이관 (P4 스파이크)
+
+- 현행: Neon Postgres + RLS(`server/db/schema.sql`) — 앱 DB 역할은 테이블 비소유자·
+  비슈퍼유저여야 RLS가 강제된다(superuser는 FORCE 무력 — 스파이크 F5 실측).
+- TimescaleDB 타깃: `server/db/schema.timescale.sql` — `audit_logs`만 하이퍼테이블
+  (7일 청크)로 전환, 나머지 테이블은 현행과 동일 시맨틱.
+- 적용: `MIGRATION_SCHEMA_FILE=schema.timescale.sql npx tsx server/db/migrate.ts`
+- 스파이크 결론: **RLS와 컬럼스토어(압축)는 상호 배타**(TimescaleDB 2.32.3 실측,
+  upstream [#6827](https://github.com/timescale/timescaledb/issues/6827) 오픈) →
+  멀티테넌시 격리(RLS)를 유지하고 압축은 보류. 앱 코드(persistStore) 수정 0건으로
+  이관 가능함을 검증(22/22). 상세·재현: `docs/spikes/P4-timescaledb.md`,
+  `server/db/timescale_smoke.ts`.
 
 ### 내장 온톨로지 데이터
 

@@ -48,11 +48,27 @@ async function main(): Promise<void> {
   }
 
   // 2. 애플리케이션 테이블 + RLS (멀티 문장 실행)
+  // [P4] MIGRATION_SCHEMA_FILE로 스키마 파일을 선택한다 — 기본 schema.sql(Neon),
+  //      TimescaleDB 타깃은 schema.timescale.sql(화이트리스트 외 값 거부).
+  const ALLOWED_SCHEMA_FILES = ['schema.sql', 'schema.timescale.sql'] as const;
+  const schemaFile = process.env.MIGRATION_SCHEMA_FILE ?? 'schema.sql';
+  if (!(ALLOWED_SCHEMA_FILES as readonly string[]).includes(schemaFile)) {
+    console.error(
+      `[migrate] MIGRATION_SCHEMA_FILE은 ${ALLOWED_SCHEMA_FILES.join(' 또는 ')} 중 하나여야 합니다(받음: ${schemaFile})`
+    );
+    process.exit(1);
+  }
   const pool = new Pool({ connectionString: databaseUrl });
   try {
-    const schemaSql = await readFile(join(__dirname, 'schema.sql'), 'utf-8');
+    // TimescaleDB 타깃은 확장 생성을 별도 문장으로 먼저 실행한다 — 배치 내
+    // CREATE EXTENSION과 하이퍼테이블 DDL의 트랜잭션 경계 문제를 회피한다
+    // ( Timescale Cloud에서는 이미 설치된 확장이므로 no-op이 된다).
+    if (schemaFile === 'schema.timescale.sql') {
+      await pool.query('CREATE EXTENSION IF NOT EXISTS timescaledb');
+    }
+    const schemaSql = await readFile(join(__dirname, schemaFile), 'utf-8');
     await pool.query(schemaSql);
-    console.log('[migrate] 애플리케이션 테이블/RLS 정책 적용 완료 (server/db/schema.sql)');
+    console.log(`[migrate] 애플리케이션 테이블/RLS 정책 적용 완료 (server/db/${schemaFile})`);
   } finally {
     await pool.end();
   }
