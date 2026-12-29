@@ -928,6 +928,38 @@ export default function App() {
   };
 
   /**
+   * 클립보드 쓰기 — navigator.clipboard.writeText가 권한 프롬프트에서 무한
+   * 대기하거나 거부하는 환경(임베디드 웹뷰·비보안 컨텍스트 등)을 대비한다.
+   * 1.5초 내 미확정 시 레거시 textarea.execCommand('copy')로 폴백하고,
+   * 폴백까지 실패하면 예외를 던져 호출부가 에러 토스트를 띄운다(침묵 실패 금지).
+   */
+  const writeClipboardText = async (text: string): Promise<void> => {
+    try {
+      await Promise.race([
+        navigator.clipboard.writeText(text),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('clipboard-timeout')), 1500)
+        ),
+      ]);
+      return;
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '-100px';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      try {
+        textarea.select();
+        if (!document.execCommand('copy')) throw new Error('클립보드 복사가 브라우저에서 차단되었습니다.');
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+  };
+
+  /**
    * [G5] STIX 번들 클립보드 복사 — kbEngine.buildStixBundle(결정론적 UUID)을
    * 재사용한다. 지식 DB에 없는 이벤트는 페이로드 해시를 즉시 계산해 레코드를
    * 합성한 뒤 번들을 만든다. BENIGN(오탐) 이벤트는 indicator를 생성하지 않는다.
@@ -952,7 +984,7 @@ export default function App() {
         };
       }
       const bundle = buildStixBundle([record], record.tenantId);
-      await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2));
+      await writeClipboardText(JSON.stringify(bundle, null, 2));
       notify(`${eventId}의 STIX 번들을 클립보드에 복사했습니다.`);
     } catch (err) {
       setToast({ type: 'error', message: (err as Error).message || 'STIX 복사에 실패했습니다.' });

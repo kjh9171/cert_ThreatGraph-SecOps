@@ -321,6 +321,76 @@ Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.
 - 문의 원문은 서버에 저장하지 않고 Telegram 알림으로만 전달합니다.
 - 허니팟 필드(`website`)와 IP 기준 rate limit(10분 5회)이 적용됩니다.
 
+### `GET /api/v1/detections/:id`
+통합 이벤트 데이터 계약([G7]) — 단일 JSON으로 탐지 이벤트의 점수·XAI·킬체인·온톨로지·라벨링을 반환합니다.
+외부 SIEM/BFF/SOAR 연동 및 프론트엔드 BFF 전환의 진입점이며, 필드명은 REST 관례를 따르는 snake_case입니다.
+
+- **인증**: 세션 쿠키(`tg_session`) 필수 — 미인증 시 `401`. `/api` 전체에 `requireAuth()` 게이트가 적용됩니다.
+- **테넌트 스코프**: 조회 대상 테넌트는 세션에서 도출됩니다(`tenantIdOf`). 타 테넌트/미존재 ID는
+  존재 열거(existence enumeration)를 차단하기 위해 동일하게 `404`를 반환합니다.
+- **단일 소스 점수 엔진**: 응답의 `risk`/`xai`는 프론트엔드와 동일한 `eventEnrichment → riskScore → riskExplainer`
+  엔진(`DEFAULT_RISK_ENGINE_CONFIG`: K=120, 반감기 6시간, baseScores)으로 산출되어 양쪽 수식이 항상 일치합니다.
+
+```json
+// 응답 (예시 — 필드 구조)
+{
+  "detection_id": "ev-v1-a",
+  "tenant_id": "acme",
+  "timestamp": "2026-12-29T02:35:10.000Z",
+  "source": { "source_type": "WAF", "device_category": "단일 보안장비", "connector_id": null },
+  "network": { "src_ip": "203.0.113.10", "dst_ip": "10.0.0.5", "dst_port": 443 },
+  "risk": {
+    "base_score": 21.25,          // 기본 점수 S_attack
+    "confidence": 0.95,           // AI 신뢰도 0~1
+    "status_multiplier": 3.3,     // 응답코드 유효성 M_status
+    "asset_multiplier": 1.2,      // 자산 중요도 M_asset (0.8~1.5 클램프)
+    "time_decay": 0.9885,         // 시간 감쇠 e^(-λΔt), 반감기 6시간
+    "final_event_score": 38.02,   // 최종 개별 기여도 E_i
+    "suppressed": false           // 억제 여부(조직 집계 제외)
+  },
+  "xai": {
+    "summary_text": "…",
+    "llm_verdict": "자동 판정: 고위험(CRITICAL) — …",  // 판정 근거 문장
+    "raw_payload": "…",          // PII 마스킹 완료 원본
+    "highlights": [ { "token": "OR", "score": 0.42, "start": 31, "end": 33 } ],
+    "charts": {
+      "keyword_importance": { "labels": ["…"], "values": [0.42] },
+      "score_factors": { "labels": ["…"], "values": [21.25] }
+    }
+  },
+  "kill_chain": {                 // 성립한 체인이 없으면 null
+    "kill_chain_id": "KC-…",
+    "title_ko": "…",
+    "composite_score": 62.4,
+    "severity": "HIGH",
+    "stages": [ { "event_id": "…", "tactic_id": "TA0001", "attack_id": "T1190", "capec_id": "CAPEC-66", "timestamp": "…" } ]
+  },
+  "ontology": {
+    "tactic": "초기 침투",
+    "technique_id": "T1190",
+    "capec_id": "CAPEC-66",
+    "cwe_id": "CWE-89",
+    "cve_ids": ["CVE-2023-34362"]   // CWE 약점 연결 CVE (지식 DB 기준)
+  },
+  "labeling": {
+    "status": "GOLD",
+    "verdict": "…",               // xai.llm_verdict와 동일 산출물
+    "rag_similar_count": 1        // 테넌트 내 동일 CWE 이벤트 수(벡터 RAG 프록시)
+  }
+}
+```
+
+| HTTP | 의미 |
+| --- | --- |
+| 400 | `detection id` 누락/1~128자 초과 |
+| 401 | 미인증(세션 쿠키 없음/만료) |
+| 404 | 미존재 ID 또는 타 테넌트 ID(존재 열거 차단) |
+| 422 | 저장된 페이로드가 AnalyzedEvent 계약 스키마 불일치 |
+| 500 | 스토어/엔진 내부 오류 |
+
+> 회귀 테스트: `tests/v1-detections.test.ts`(스키마·401·IDOR·404 고정). 목표 아키텍처(Python/FastAPI+TimescaleDB)
+> 이관 시 이 스키마가 Pydantic 계약으로 1:1 매핑되도록 필드명을 고정합니다.
+
 ### 오류 응답
 
 | HTTP | 의미 |
