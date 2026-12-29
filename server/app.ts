@@ -50,6 +50,8 @@ import {
 } from './services/verdictWorker.ts';
 // [Phase 2] Copilot LLM 대화형 — 루프백 전용 라우팅 + 근거 인용 가드.
 import { generateCopilotAnswer, validateCopilotAskBody } from './services/copilotLlm.ts';
+// [Phase 2] SOAR 실행 웹훅 — 감사 기록 성공 후 fire-and-forget 통지.
+import { buildSoarWebhookPayload, notifySoarExecution } from './services/soarWebhook.ts';
 // [F07] 인증/인가 — 테넌트 ID는 검증된 세션에서만 도출한다.
 import {
   getBetterAuth,
@@ -2400,6 +2402,8 @@ ${capecCatalog}
   //   않고 서버에서 재검증한다.
   // - notify_telegram만 실제 외부 전송(connectorStatus='sent'/'failed'), 나머지 4개는
   //   커넥터 미배선 상태에서 connectorStatus='pending'으로 정직 표기한다.
+  // - [Phase 2] 감사 기록 성공 후 SOAR_WEBHOOK_URL(운영자 설정)로 실행/실패를
+  //   통지한다(fire-and-forget — 웹훅 장애가 실행 응답을 바꾸지 않는다).
   // =========================================================================
   app.post('/api/v1/soar/execute', requireRole('admin'), async (req, res) => {
     const tenantId = tenantIdOf(req);
@@ -2491,6 +2495,7 @@ ${capecCatalog}
         } catch (err) {
           console.error('[soar/execute] 실패 기록 감사 로그 기록 실패:', err);
         }
+        void notifySoarExecution(buildSoarWebhookPayload(failedRecord, tenantId));
         res.status(502).json({
           ok: false,
           error: result.error ?? 'Telegram 전송에 실패했습니다.',
@@ -2524,6 +2529,7 @@ ${capecCatalog}
       res.status(500).json({ error: 'SOAR 실행 기록을 저장하지 못했습니다.' });
       return;
     }
+    void notifySoarExecution(buildSoarWebhookPayload(record, tenantId));
     res.json({ ok: true, execution: record });
   });
 
