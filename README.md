@@ -508,7 +508,7 @@ SOAR 승인 실행 엔드포인트 — AI Copilot의 Recommended Actions가 호�
 | 실행 기록 | `audit_logs` 재사용(`action='soar_executed'`, detail에 전체 레코드) — 신규 테이블 없음, 감사 보존정책 자동 적용 |
 | 쓰기 보장 | 감사 기록 실패 시 성공 응답하지 않음(500) — 기록 없는 실행 방지 |
 | `notify_telegram` | `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` 실발송. 미설정 503(기록 안 남김), 전송 실패 시 `failed` 기록 + 502 |
-| 나머지 4개 액션 | `status='executed'` + `connectorStatus='pending'` — 외부 SOAR 커넥터 연동은 Phase 2 |
+| 나머지 4개 액션 | [Phase 2] `SOAR_CONNECTOR_URL` 설정 시 운영자 커넥터 엔드포인트에 반영 위임(2xx → `sent`, 실패 → `failed` + 502). 미설정 시 `status='executed'` + `connectorStatus='pending'` 정직 표기. 벤더별 반영 로직은 운영자 커넥터가 소유 |
 | 실행 웹훅 [Phase 2] | 감사 기록 성공 후 `SOAR_WEBHOOK_URL`에 JSON POST 통지(fire-and-forget). https만 허용(루프백 http 예외), 사설/링크 로컬 IP·자격증명 포함 URL 거부. 웹훅 장애가 실행 응답을 바꾸지 않음. 실패 실행(telegram)도 `soar.failed`로 통지 |
 | 회귀 테스트 | `tests/v1-soar.test.ts`(401/403/approved 게이트/타깃 검증/테넌트 격리/telegram 503), `tests/soar-webhook.test.ts`(URL 검증·발송·장애 격리) |
 
@@ -689,6 +689,8 @@ vercel --prod   # 프로덕션 배포
 | `TELEGRAM_CHAT_ID` | ⬜ | — | 문의 알림을 받을 관리자 Telegram chat ID |
 | `SOAR_WEBHOOK_URL` | ⬜ | — | [Phase 2] SOAR 실행/실패 웹훅 수신처 (https, 루프백 http 예외). 미설정 시 통지 없음 |
 | `SOAR_WEBHOOK_TIMEOUT_MS` | ⬜ | `5000` | SOAR 웹훅 전송 타임아웃(ms) |
+| `SOAR_CONNECTOR_URL` | ⬜ | — | [Phase 2] SOAR 실커넥터 엔드포인트 (https, 루프백 http 예외). 설정 시 notify_telegram 외 액션 반영을 위임. 미설정이면 pending 표기 |
+| `SOAR_CONNECTOR_TOKEN` / `SOAR_CONNECTOR_TIMEOUT_MS` | ⬜ | — / `5000` | 커넥터 Bearer 토큰(선택) / 타임아웃(ms) |
 | `COPILOT_LLM_ENDPOINT` | ⬜ | `http://127.0.0.1:1235/v1/chat/completions` | [Phase 2] Copilot LLM 엔드포인트 — **루프백 전용 강제**, 비루프백 거부 |
 | `COPILOT_LLM_MODEL` / `COPILOT_LLM_TIMEOUT_MS` | ⬜ | `threatgraph-copilot` / `20000` | Copilot LLM 모델 ID / 타임아웃(ms) |
 | `COPILOT_LLM_DISABLE_THINKING` / `LLM_VERDICT_DISABLE_THINKING` | ⬜ | `false` | 추론 모델(Strata 등) thinking-off 게이트. `true`일 때만 `enable_thinking=false` 전송 |
@@ -745,6 +747,8 @@ vercel --prod   # 프로덕션 배포
   실전 오탐·미탐 측정은 실로그 기반 후속 워크스트림에서 진행.
 - rate limit: 기본 `API_RATE_LIMIT_MAX=200`/60s이 463엔트리 연속 호출을 막으므로
   `API_RATE_LIMIT_MAX=5000 npm run eval`로 실행한다(로컬 spawn 서버 전용).
+- 실로그 진성 측정: 실환경 로그를 같은 JSONL 스키마(`id/format/rawLog/label/expectedAttackId/acceptableAttackIds`)로 라벨링해 두면
+  `API_RATE_LIMIT_MAX=5000 npm run eval -- --ground-truth <파일 경로>`로 그대로 측정한다(임의 파일 경로 실측 검증 완료). 실로그 확보가 선행 조건이다.
 
 ---
 
