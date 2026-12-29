@@ -18,7 +18,8 @@
     "sync:attack": "tsx scripts/sync-attack-catalog.ts",
     "check:attack": "tsx scripts/check-attack-ids.ts",
     "e2e:verdict": "tsx scripts/e2e_verdict_worker.ts",
-    "eval": "tsx scripts/eval_ground_truth.ts"
+    "eval": "tsx scripts/eval_ground_truth.ts",
+    "gt:generate": "tsx scripts/generate_ground_truth.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
