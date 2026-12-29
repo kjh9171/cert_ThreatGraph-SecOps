@@ -48,6 +48,8 @@ import {
   verdictWorkerEnabled,
   workerDiagnostics,
 } from './services/verdictWorker.ts';
+// [Phase 2] Copilot LLM 대화형 — 루프백 전용 라우팅 + 근거 인용 가드.
+import { generateCopilotAnswer, validateCopilotAskBody } from './services/copilotLlm.ts';
 // [F07] 인증/인가 — 테넌트 ID는 검증된 세션에서만 도출한다.
 import {
   getBetterAuth,
@@ -2217,6 +2219,47 @@ ${capecCatalog}
     } catch (err) {
       console.error('[v1/detections/verdict] 조회 실패:', err);
       res.status(500).json({ error: '판정을 불러오지 못했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [Phase 2] Copilot LLM 대화형 질의 — POST /api/v1/copilot/ask
+  // 인증은 /api/* 전역 requireAuth 게이트가 커버한다. 본문(질문+압축 컨텍스트)은
+  // 경계에서 스키마 검증하고, LLM은 루프백 엔드포인트에만 라우팅한다
+  // (copilotLlm.ts). 생성 실패·인용 가드 폐기·쿨다운 시 503 +
+  // code=COPILOT_LLM_UNAVAILABLE을 반환해 클라이언트가 결정론적 규칙 엔진으로
+  // 폴백하게 한다 — 이 엔드포인트 자체는 LLM 장애로 500을 만들지 않는다.
+  // =========================================================================
+  app.post('/api/v1/copilot/ask', async (req, res) => {
+    const parsed = validateCopilotAskBody(req.body);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      const result = await generateCopilotAnswer(tenantId, parsed.question, parsed.context);
+      if (result === null) {
+        res.status(503).json({
+          error: 'LLM 답변을 생성할 수 없습니다. 결정론적 규칙 엔진으로 폴백하세요.',
+          code: 'COPILOT_LLM_UNAVAILABLE',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        source: 'llm',
+        answer: result.answer,
+        citations: result.citations,
+        model: result.model,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('[v1/copilot/ask] 실패:', err);
+      res.status(503).json({
+        error: 'LLM 답변을 생성할 수 없습니다. 결정론적 규칙 엔진으로 폴백하세요.',
+        code: 'COPILOT_LLM_UNAVAILABLE',
+      });
     }
   });
 

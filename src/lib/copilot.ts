@@ -184,6 +184,8 @@ export interface CopilotAnswer {
   answerKo: string;
   /** 근거로 인용한 이벤트 ID(있을 때만) */
   eventIds: string[];
+  /** [Phase 2] 답변 출처 — LLM(인용 검증 통과) 또는 결정론 폴백. 규칙 엔진 자체는 미설정. */
+  source?: 'llm' | 'deterministic';
 }
 
 interface CopilotContext {
@@ -316,11 +318,111 @@ export function answerCopilotQuestion(questionRaw: string, context: CopilotConte
   // 7) 기능 소개
   if (/(도우미|도움|무엇을 할 수|뭘 할 수|capability|help)/.test(q)) {
     return respond(
-      '저는 현재 대시보드 데이터 기반 규칙 엔진입니다. 질문 예시: "현재 위험도는?", "가장 위험한 IP는?", "공격 유형 TOP은?", "먼저 무엇을 해야 하나?", "SOAR 실행 이력 알려줘". LLM 대화형 응답은 Phase 2에서 확장됩니다.'
+      '저는 현재 대시보드 데이터 기반 Copilot입니다. 질문 예시: "현재 위험도는?", "가장 위험한 IP는?", "공격 유형 TOP은?", "먼저 무엇을 해야 하나?", "SOAR 실행 이력 알려줘". LLM 대화형 응답(Phase 2)은 근거 이벤트 인용 가드와 함께 서버에서 생성되며, LLM에 도달할 수 없으면 이 규칙 엔진으로 폴백합니다.'
     );
   }
 
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// [Phase 2] LLM 대화형 — 서버 라우팅(루프백 전용) + 결정론 폴백
+// ---------------------------------------------------------------------------
+
+/** 서버(copilotLlm.ts)가 허용하는 근거 이벤트 압축 형태와 동일 구조. */
+export interface CopilotEvidenceItem {
+  id: string;
+  attackId: string;
+  attackType: string;
+  srcIp: string;
+  dstAssetName: string;
+  riskScore: number;
+  timestamp: string;
+}
+
+export interface CopilotLlmContext {
+  org: {
+    score: number;
+    level: string;
+    eventCount: number;
+    topAttackType: string | null;
+  };
+  totalActive: number;
+  evidence: CopilotEvidenceItem[];
+}
+
+/** 근거 이벤트 최대 전송 건수 — 서버 검증 상한과 동일. */
+const MAX_REMOTE_EVIDENCE = 20;
+
+/**
+ * LLM 전송용 압축 컨텍스트 생성 — 활성 위협 이벤트를 위험도 순으로 최대 20건만
+ * 보낸다(원문 로그는 전송하지 않는다). 서버가 다시 스키마 검증한다.
+ */
+export function buildCopilotLlmContext(input: CopilotInput): CopilotLlmContext {
+  const active = input.events
+    .filter(isActiveThreatEvent)
+    .sort((a, b) => b.riskScore - a.riskScore);
+  return {
+    org: {
+      score: input.org.score,
+      level: input.org.level,
+      eventCount: input.org.eventCount,
+      topAttackType: input.org.topAttackType,
+    },
+    totalActive: active.length,
+    evidence: active.slice(0, MAX_REMOTE_EVIDENCE).map((event) => ({
+      id: event.id,
+      attackId: event.attackId,
+      attackType: event.attackType,
+      srcIp: event.srcIp,
+      dstAssetName: event.dstAsset.name,
+      riskScore: Math.round(event.riskScore * 10) / 10,
+      timestamp: event.timestamp,
+    })),
+  };
+}
+
+export interface CopilotRemoteAnswer {
+  answer: string;
+  source: 'llm';
+  citations: string[];
+}
+
+/**
+ * 서버 LLM Copilot에 질문한다. 네트워크 오류·비정상 응답·형식 불일치면 null을
+ * 반환하므로 호출부는 결정론적 규칙 엔진(answerCopilotQuestion)으로 폴백한다.
+ */
+export async function askCopilotRemote(
+  questionRaw: string,
+  input: CopilotInput,
+  fetchFn: typeof fetch = fetch
+): Promise<CopilotRemoteAnswer | null> {
+  const question = questionRaw.trim();
+  if (question.length === 0) return null;
+  try {
+    const resp = await fetchFn('/api/v1/copilot/ask', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ question, context: buildCopilotLlmContext(input) }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!resp.ok) return null;
+    const body = (await resp.json()) as {
+      source?: unknown;
+      answer?: unknown;
+      citations?: unknown;
+    };
+    if (body.source !== 'llm' || typeof body.answer !== 'string' || body.answer.trim().length === 0) {
+      return null;
+    }
+    const citations = Array.isArray(body.citations)
+      ? body.citations.filter((citation): citation is string => typeof citation === 'string')
+      : [];
+    return { answer: body.answer, source: 'llm', citations };
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import type { OrgRiskScoreResult } from '../lib/riskScore';
 import { RISK_LEVEL_META } from '../lib/riskScore';
 import {
   answerCopilotQuestion,
+  askCopilotRemote,
   deriveCopilotRecommendations,
   isActiveThreatEvent,
   type CopilotAnswer,
@@ -29,10 +30,12 @@ import { Card } from './SecOpsShared';
  * 1. 위협 요약 — 조직 Risk Score/활성 위협 수(현재 대시보드와 단일 소스 공유)
  * 2. Recommended Actions — 결정론적 규칙으로 파생된 SOAR 추천 체크리스트
  *    (admin만 실행 가능 → 승인 모달 → POST /api/v1/soar/execute)
- * 3. 결정론적 Q&A — 키워드 규칙 기반, 데이터 외 추측 금지(환각 차단)
+ * 3. Q&A — [Phase 2] 서버 LLM 대화형(/api/v1/copilot/ask, 루프백 전용·근거 인용
+ *    가드)을 먼저 시도하고, 도달 불가/가드 폐기 시 결정론적 규칙 Q&A로 폴백한다
+ *    (데이터 외 추측 금지 원칙 유지). 답변 출처(source)를 함께 표기한다.
  * 4. 최근 SOAR 실행 이력 — 감사 로그 재사용 기록의 표시 계층
  *
- * Gemini 대화형/실커넥터는 Phase 2 확장 지점이다(로컬 LLM 라우팅 원칙 유지).
+ * SOAR 실커넥터(방화벽/클라우드 반영)는 자격증명 확보 후 후속 확장이다.
  */
 
 const ACTION_ICON: Record<SoarAction, React.FC<{ className?: string }>> = {
@@ -99,6 +102,7 @@ export const CopilotPanel: React.FC<Props> = ({
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState<CopilotAnswer | null>(null);
   const [askedAt, setAskedAt] = useState(0);
+  const [asking, setAsking] = useState(false);
 
   const activeEvents = useMemo(() => events.filter(isActiveThreatEvent), [events]);
   const recommendations = useMemo(
@@ -114,22 +118,42 @@ export const CopilotPanel: React.FC<Props> = ({
     }).length;
   }, [activeEvents]);
 
-  const handleAsk = (raw: string) => {
+  // [Phase 2] LLM 대화형 우선 시도 → 실패/가드 폐기 시 결정론적 규칙 엔진 폴백.
+  const handleAsk = async (raw: string) => {
     const trimmed = raw.trim();
-    if (trimmed.length === 0) return;
-    const result = answerCopilotQuestion(trimmed, {
-      events,
-      org,
-      recentExecutions: executions,
-    });
-    setAnswer(result);
-    setAskedAt(Date.now());
+    if (trimmed.length === 0 || asking) return;
+    setAsking(true);
+    try {
+      const remote = await askCopilotRemote(trimmed, {
+        events,
+        org,
+        recentExecutions: executions,
+      });
+      if (remote !== null) {
+        setAnswer({
+          question: trimmed,
+          answerKo: remote.answer,
+          eventIds: remote.citations,
+          source: 'llm',
+        });
+      } else {
+        const result = answerCopilotQuestion(trimmed, {
+          events,
+          org,
+          recentExecutions: executions,
+        });
+        setAnswer(result ? { ...result, source: 'deterministic' } : null);
+      }
+    } finally {
+      setAskedAt(Date.now());
+      setAsking(false);
+    }
   };
 
   return (
     <Card
       title="AI Copilot"
-      desc="베타 · 결정론적 규칙 엔진 (LLM 대화형은 Phase 2)"
+      desc="베타 · LLM 대화형(로컬) + 결정론 폴백"
       right={
         <button
           type="button"
@@ -277,16 +301,27 @@ export const CopilotPanel: React.FC<Props> = ({
             />
             <button
               type="submit"
-              disabled={question.trim().length === 0}
+              disabled={question.trim().length === 0 || asking}
               aria-label="질문 전송"
               className="shrink-0 rounded-lg bg-blue-600 p-1.5 text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
             </button>
           </form>
+          {asking && (
+            <p className="mt-1.5 text-[10px] text-slate-400 dark:text-slate-500" aria-busy="true">
+              답변 생성 중… (로컬 LLM에 연결하는 중입니다)
+            </p>
+          )}
           {answer && (
             <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/60 p-2.5 dark:border-blue-900/60 dark:bg-blue-950/30">
               <p className="text-[10px] font-semibold text-blue-700 dark:text-blue-300">Q. {answer.question}</p>
+              <p className="mt-0.5 text-[9px] text-slate-400 dark:text-slate-500">
+                출처:{' '}
+                {answer.source === 'llm'
+                  ? 'LLM 대화형 (근거 인용 가드 통과)'
+                  : '결정론적 규칙 엔진 (LLM 폴백)'}
+              </p>
               {answer.answerKo.split('\n').map((line, index) => (
                 <p key={`${askedAt}-${index}`} className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
                   {line}
