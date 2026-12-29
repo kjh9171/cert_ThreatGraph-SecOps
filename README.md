@@ -509,7 +509,8 @@ SOAR 승인 실행 엔드포인트 — AI Copilot의 Recommended Actions가 호�
 | 쓰기 보장 | 감사 기록 실패 시 성공 응답하지 않음(500) — 기록 없는 실행 방지 |
 | `notify_telegram` | `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` 실발송. 미설정 503(기록 안 남김), 전송 실패 시 `failed` 기록 + 502 |
 | 나머지 4개 액션 | `status='executed'` + `connectorStatus='pending'` — 외부 SOAR 커넥터 연동은 Phase 2 |
-| 회귀 테스트 | `tests/v1-soar.test.ts`(401/403/approved 게이트/타깃 검증/테넌트 격리/telegram 503) |
+| 실행 웹훅 [Phase 2] | 감사 기록 성공 후 `SOAR_WEBHOOK_URL`에 JSON POST 통지(fire-and-forget). https만 허용(루프백 http 예외), 사설/링크 로컬 IP·자격증명 포함 URL 거부. 웹훅 장애가 실행 응답을 바꾸지 않음. 실패 실행(telegram)도 `soar.failed`로 통지 |
+| 회귀 테스트 | `tests/v1-soar.test.ts`(401/403/approved 게이트/타깃 검증/테넌트 격리/telegram 503), `tests/soar-webhook.test.ts`(URL 검증·발송·장애 격리) |
 
 ### `GET /api/v1/soar/executions` [Phase 1]
 
@@ -550,6 +551,41 @@ SOAR 실행 이력 조회 — 감사 로그(`soar_executed`)를 파싱해 반환
 
 > 미래 시각 이벤트는 시계 불량 신호로 간주해 24h 창에서 제외된다(오버펄로 방지).
 > 회귀 테스트: `tests/v1-soar.test.ts`(6 스테이지 shape + 집계 경계).
+
+### `POST /api/v1/copilot/ask` [Phase 2]
+
+AI Copilot 대화형 질의 — 로컬 LLM(루프백 전용 OpenAI 호환 엔드포인트)에 질문하고
+**근거 인용 가드**를 통과한 답변만 반환한다. 실패 시 503 +
+`code=COPILOT_LLM_UNAVAILABLE`을 돌려 클라이언트가 결정론적 규칙 엔진
+(`answerCopilotQuestion`)으로 폴백한다. 인증은 `/api/*` 전역 게이트 적용.
+
+요청: 질문(≤500자) + 압축 컨텍스트 — 조직 요약(`score/level/eventCount/topAttackType`)·
+`totalActive`·근거 이벤트 최대 20건(`id/attackId/attackType/srcIp/dstAssetName/riskScore/timestamp`).
+서버는 스키마·길이·범위를 재검증한 사본만 프롬프트에 넣는다(원문 로그 미전송).
+
+```json
+// 요청 200
+{ "question": "가장 위험한 이벤트는?",
+  "context": { "org": { "score": 72, "level": "WARNING", "eventCount": 3, "topAttackType": "SQL Injection" },
+               "totalActive": 1,
+               "evidence": [ { "id": "evt-1", "attackId": "T1190", "attackType": "SQL Injection",
+                               "srcIp": "203.0.113.9", "dstAssetName": "주문 API 게이트웨이",
+                               "riskScore": 42.5, "timestamp": "2026-12-29T00:00:00.000Z" } ] } }
+
+// 응답 200
+{ "ok": true, "source": "llm", "answer": "근거 [evt-1] 이벤트의 위험도가 높습니다. …",
+  "citations": ["evt-1"], "model": "threatgraph-copilot", "generatedAt": "2026-12-29T00:00:00.000Z" }
+
+// 응답 503 (LLM 장애/인용 가드 폐기/쿨다운 — 클라이언트 폴백 신호)
+{ "error": "LLM 답변을 생성할 수 없습니다. 결정론적 규칙 엔진으로 폴백하세요.",
+  "code": "COPILOT_LLM_UNAVAILABLE" }
+```
+
+- 인용 가드: 근거가 있으면 제공 ID 1건 이상 인용 필수, 대괄호 인용 중 목록에 없는
+  ID가 있으면 답변 전체 폐기. 테넌트 LLM 쿼터(F09)·연속 실패 시 60초 서킷 브레이커 적용.
+- 엔드포인트는 루프백 전용으로 강제한다(`COPILOT_LLM_ENDPOINT`, 기본 LM Studio
+  `127.0.0.1:1235`; Strata `8080` 사용 시 `COPILOT_LLM_DISABLE_THINKING=true` 권장).
+- 회귀 테스트: `tests/copilot-llm.test.ts`(401/인용 성공·폐기/503 수렴/비루프백 거부/400/클라이언트 분기).
 
 ### 오류 응답
 
@@ -651,6 +687,11 @@ vercel --prod   # 프로덕션 배포
 | `GEMINI_MODEL` | ⬜ | `gemini-4-hydrogen` | 사용할 Gemini 모델 ID |
 | `TELEGRAM_BOT_TOKEN` | ⬜ | — | 문의 알림용 Telegram Bot API 토큰 (**서버 전용**) |
 | `TELEGRAM_CHAT_ID` | ⬜ | — | 문의 알림을 받을 관리자 Telegram chat ID |
+| `SOAR_WEBHOOK_URL` | ⬜ | — | [Phase 2] SOAR 실행/실패 웹훅 수신처 (https, 루프백 http 예외). 미설정 시 통지 없음 |
+| `SOAR_WEBHOOK_TIMEOUT_MS` | ⬜ | `5000` | SOAR 웹훅 전송 타임아웃(ms) |
+| `COPILOT_LLM_ENDPOINT` | ⬜ | `http://127.0.0.1:1235/v1/chat/completions` | [Phase 2] Copilot LLM 엔드포인트 — **루프백 전용 강제**, 비루프백 거부 |
+| `COPILOT_LLM_MODEL` / `COPILOT_LLM_TIMEOUT_MS` | ⬜ | `threatgraph-copilot` / `20000` | Copilot LLM 모델 ID / 타임아웃(ms) |
+| `COPILOT_LLM_DISABLE_THINKING` / `LLM_VERDICT_DISABLE_THINKING` | ⬜ | `false` | 추론 모델(Strata 등) thinking-off 게이트. `true`일 때만 `enable_thinking=false` 전송 |
 | `PORT` | ⬜ | `3000` | 로컬 서버 포트 |
 | `NODE_ENV` | ⬜ | — | `production`이면 dist 정적 서빙, 아니면 Vite 미들웨어 |
 

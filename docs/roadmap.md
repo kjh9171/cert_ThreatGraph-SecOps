@@ -1,6 +1,6 @@
 # ThreatGraph SecOps — 완료 매트릭스와 다음 단계 (PM 상태 문서)
 
-> 갱신: 2026-12-29 · 기준: `main` HEAD `6465bb3`(+docs) · 검증: lint 0에러 · build 성공 · 테스트 132/132 · CI green · 프로덕션 배포 Ready
+> 갱신: 2026-12-29 · 기준: `main` HEAD `f32659e`(+docs) · 검증: lint 0에러 · build 성공 · 테스트 149/149 · CI green · 프로덕션 배포 Ready
 
 ## 0. Phase 1 — 6단계 데이터 흐름 가시화 (2026-12-29 완료)
 
@@ -16,6 +16,8 @@
 | 회귀 테스트 | `tests/v1-soar.test.ts` 5건 + `tests/copilot.test.ts` 16건 (총 127/127) | ✅ `e8f5944` |
 
 **Phase 2 확장 지점(보류 확정):** ①Gemini/로컬 LLM 대화형 Copilot(현재는 키워드 규칙 7단계 — 데이터 외 추측 금지 원칙 유지) ②외부 SOAR 커넥터 실배선(현재 4개 액션은 `connectorStatus='pending'` 정직 표기) ③실행 이력 웹훅/알림 연동.
+
+**Phase 2 진행(2026-12-29):** ① **Copilot LLM 대화형 완료** `bba92d3` — `POST /api/v1/copilot/ask`(루프백 전용 라우팅·근거 인용 가드·실패 시 결정론 폴백·쿼터/브레이커) + 패널 출처 배지 + 테스트 11건; Strata 실모델 인용 가드 통과 실측. ③ **SOAR 실행 웹훅 완료** `f32659e` — 감사 기록 후 `SOAR_WEBHOOK_URL` JSON 통지(fire-and-forget·SSRF 가드) + 테스트 6건. ②SOAR 실커넥터(block_ip/isolate_subnet 실반영)는 방화벽/클라우드 자격증명 확보 후 후속 — 현재 `pending` 정직 표기 유지. 아울러 백 backlog #1(P3 실모델 e2e)도 엔진 전환 없이 Strata 모드로 완료 `fe0ada5` (13/13).
 
 **인프라 도입 보류 결정(타 AI 스펙 대비 편차):** Prisma/Neo4j/React Flow/Recharts는 도입하지 않는다.
 근거: ①`persistStore` 추상화가 이미 DB 시맨틱을 격리하는 seam이므로 ORM 없이도 Neon 스키마 evolves 가능 ②그래프는 `knowledgeBase.ts` 온톨로지 + 결정론적 킬체인으로 충분(Neo4j는 운영 비용 대비 이득 불명) ③차트는 자체 SVG/Canvas 렌더로 요구사항 충족(Recharts는 번들 크기만 증가).
@@ -47,15 +49,18 @@
 | `e8f5944` | Phase 1 데이터 흐름 가시화 — 파이프라인 상태 바(6 스테이지) + SOAR 승인 실행 API 3종 + AI Copilot 패널(결정론적 추천·Q&A) + 감사 로그 재사용 기록 + 테스트 21건(127/127) |
 | `2b98713` | HEURISTIC_ATTACK_RULES 규칙표 모듈 추출 — 생성기/테스트가 엔진 패턴표를 단일 소스로 재사용(동작 무변경) |
 | `6465bb3` | 정답셋 결정론적 생성기 — 공격 259/정상 204(463엔트리, 각 200+ 달성) + 무결성 테스트 5건(132/132) + 베이스라인 전 지표 1(오탐 0·미탐 0·드리프트 0) |
+| `fe0ada5` | P3 워커 실모델 e2e Strata 엔진 모드(`--engine strata`) + verdict thinking-off 게이트 — 실모델 13/13·지연 7.2s, `--mock` 9/9 회귀 (백 backlog #1 완료) |
+| `bba92d3` | Phase 2 Copilot LLM 대화형 — `POST /api/v1/copilot/ask`(루프백 전용·인용 가드·503 폴백 신호) + 패널 비동기 배선/출처 배지 + 테스트 11건 (143/143) |
+| `f32659e` | Phase 2 SOAR 실행 웹훅 — `SOAR_WEBHOOK_URL` fire-and-forget 통지(SSRF 가드: https/루프백·사설 IP 거부) + 테스트 6건 (149/149) |
 
 ## 3. 다음 단계 백로그 (우선순위)
 
 | 순위 | 항목 | 유형 | 근거·공수 |
 | --- | --- | --- | --- |
-| 1 | **P3 워커 실모델 e2e** — 턴키 준비 완료(`npm run e2e:verdict`). 실모델 실행만 엔진 전환 후 가능: ①Strata 언로드 ②`lms load <qwen3.8 코더>` ③`npm run e2e:verdict`. 배선은 `--mock` 9/9 검증 | 사용자 액션 필요(단일 엔진 원칙) | `scripts/e2e_verdict_worker.ts` — 엔진 가드레일 사전점검(미로드/이중로드 자동 중단), spawn 서버 고립(임시 DEV_DATA_DIR·포트 3211·DATABASE_URL 빈값 선점), heuristic→worker 전이+지연+LLM 대체 검증 |
+| 1 | ~~**P3 워커 실모델 e2e**~~ **완료** `fe0ada5` — 엔진 전환 없이 Strata 실모델(`--engine strata`) 13/13 통과(지연 7.2s, heuristic→worker→계약 대체). LM Studio 코더 경로는 기본값 유지되어 전환 후에도 동일 스크립트로 재검증 가능 | — | `scripts/e2e_verdict_worker.ts` — Strata 모드는 로드 모델 자동 감지 + LM Studio 미로드 가드레일 + thinking-off/60s env 주입 |
 | 2 | ~~**표본 로그 정답셋 구축**~~ **완료** `6465bb3` — `npm run gt:generate`(결정론적 생성·엔진 자기검증·멱등)로 공격 259/정상 204(463엔트리, 각 200+), 무결성 테스트 5건(132/132), 베이스라인 전 지표 1·드리프트 0(`reports/eval/baseline-2026-12-29-expanded.json`). **잔여(별도 워크스트림): 실로그 기반 진성 오탐·미탐 측정** — 생성셋은 규칙 파생이라 파이프라인 정상성 검증용 | 사업(출시 전 필수) | 조사서 §5. 세일즈 materials의 근거 데이터 |
 | 3 | **잠재 고객 인터뷰 5~10곳** — 사용 로그 형식·지불 의향 | 사업 | 조사서 §5 |
-| 4 | **Phase 2 — Copilot LLM 대화형 + SOAR 실커넥터** — ①로컬 LLM 라우팅으로 Q&A를 대화형 확장(환각 가드: 근거 이벤트 ID 인용 강제) ②block_ip/isolate_subnet 실반영(방화벽 API/클라우드 SG) ③실행 이력 웹훅 | 기술 | Phase 1(`e8f5944`)이 게이트·기록·UI 기반 완성 — 커넥터만 배선하면 됨. 단일 엔진 원칙 준수(Strata 종료 후 LM Studio) |
+| 4 | **Phase 2 — Copilot LLM 대화형 ✅ `bba92d3` + SOAR 웹훅 ✅ `f32659e` / SOAR 실커넥터 잔여** — ①로컬 LLM 라우팅 대화형 완료(인용 가드·503 폴백·쿼터/브레이커) ③실행 웹훅 완료(`SOAR_WEBHOOK_URL`) **잔여 ②: block_ip/isolate_subnet 실반영(방화벽 API/클라우드 SG)** — 자격증명 확보 시 착수, 현재 `connectorStatus='pending'` 정직 표기 | 기술 | Phase 1(`e8f5944`) 게이트·기록 + Phase 2 ①③ 배선 완료 — 커넥터 어댑터만 추가하면 됨. 단일 엔진 원칙 준수(Strata 종료 후 LM Studio) |
 | 5 | P4 스파이크 후속 검증 4건 — 프로덕션 규모 성능, Timescale Cloud 관리형 특이사항, Neon→Timescale 데이터 복사 리허설, Better Auth 코어 테이블 리허설 | 기술 | `docs/spikes/P4-timescaledb.md` §6. 이관 발동 시 선행 |
 | 6 | P4 이관 발동 조건 모니터링 — ①audit_logs 수천만 행 DELETE 부하 ②컴플라이언스 보존 자동화 요구 ③시계열 집계 요구 | 기술(관찰) | `docs/spikes/P4-timescaledb.md` §5. 충족 시 이관 착수(0.5~1일) |
 | 7 | Vercel Pro 전환 결정 + LLM 1회 분석 원가 검증 | 사업 | 조사서 §2.1·§5. 트래픽/비용 데이터 확보 후 |
@@ -68,3 +73,5 @@
 - **커밋 규율**: `git add -A`는 작업 트리의 사용자 파일을 혼입할 수 있음(선례: `a7b88e8` 디자인 PNG) — 스테이징은 명시적 파일 지정 우선, 커밋 전 `git status` 확인.
 - **CI**: GitHub Actions `verify` 잡(lint+build+test) — 푸시 후 `gh run watch <id> --exit-status`로 감시, Vercel은 main 푸시 시 자동 프로덕션 배포.
 - **정답셋 평가 하네스**: `npm run gt:generate` — 시드 49엔트리 유지 + 26개 패밀리(공격 16·정상 10)로 결정론적 생성(엔진 패턴 테이블 미러링, 의도≠예측 시 미쓰기, 멱등). `npm run eval` — 고립 spawn 서버(포트 3212·DATABASE_URL 빈값 선점·GEMINI 키 제거·임시 DEV_DATA_DIR)에서 엔트리당 1콜 `POST /api/analyze-logs` → 결정론적 휴리스틱+Sigma 베이스라인 측정. 지표: 탐지 재현율·기법 정확도·미탐률·오탐률·정밀도·엄격 정확도. rate limit 대응: `API_RATE_LIMIT_MAX=5000 npm run eval`. 베이스라인(2026-12-29 확장) 463엔트리 전 지표 1(공격 259/정상 204, 오답 0·드리프트 0, `reports/eval/baseline-2026-12-29-expanded.json`). 생성셋은 규칙 파생으로 파이프라인 정상성(Sigma>휴리스틱 우선, first-match-wins)·F03/F04 회귀 가드 검증용이며, 실정밀도 측정은 실로그 기반 후속 워크스트림에서 진행. 타임스탬프 리포트(`reports/eval/eval-*.json`)는 git 제외.
+- **P3 실모델 e2e(Strata 모드)**: `npm run e2e:verdict -- --engine strata` — 로드된 Strata(8080)를 공급 엔진으로 사용(LM Studio 미로드 가드레일, thinking-off + 60s 타임아웃 주입). 실측 13/13·지연 7.2s. 기본값(lmstudio)은 전환 후 재검증용으로 유지.
+- **Phase 2 LLM/웹훅 env**: Copilot LLM은 루프백 전용 강제(`COPILOT_LLM_ENDPOINT` 기본 1235, Strata 사용 시 `COPILOT_LLM_DISABLE_THINKING=true`). Vercel 프로덕션에서는 루프백 LLM에 도달할 수 없어 503 폴백 신호 → 클라이언트 결정론 엔진으로 답한다(설계상 정상 동작). SOAR 웹훅 `SOAR_WEBHOOK_URL`은 운영자 설정 전용 — https(루프백 http 예외), 사설/링크 로컬 IP·자격증명 URL 거부.
