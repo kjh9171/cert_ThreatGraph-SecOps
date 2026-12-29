@@ -41,6 +41,12 @@ import {
 // [G7] v1 계약 API — 프론트엔드와 동일한 이벤트 강화/설명 엔진을 재사용한다.
 import { toEnrichedEvent } from '../src/lib/eventEnrichment.ts';
 import { buildRiskExplanation } from '../src/lib/riskExplainer.ts';
+// [P3] LLM 판정 근거 워커 — 캐시 미스 시 백그라운드 생성(cache-aside).
+import {
+  getCachedVerdict,
+  generateVerdictAsync,
+  verdictWorkerEnabled,
+} from './services/verdictWorker.ts';
 // [F07] 인증/인가 — 테넌트 ID는 검증된 세션에서만 도출한다.
 import {
   getBetterAuth,
@@ -684,6 +690,42 @@ export function buildDetectionContract(
       rag_similar_count: ragSimilarCount,
     },
   };
+}
+
+/**
+ * [P3] cache-aside — 캐시된 LLM 판정이 있으면 계약 필드를 덮어쓰고, 캐시
+ * 미스면 워커를 백그라운드로 트리거한다(응답은 휴리스틱으로 즉시 반환).
+ * 워커는 예외를 밖으로 던지지 않으므로 계약 API 응답을 절대 실패시키지 않는다.
+ */
+function attachWorkerVerdict(
+  tenantId: string,
+  detectionId: string,
+  payload: AnalyzedEvent,
+  contract: DetectionV1Contract
+): void {
+  const cached = getCachedVerdict(tenantId, detectionId);
+  if (cached) {
+    contract.xai.llm_verdict = cached.verdict;
+    contract.labeling.verdict = cached.verdict;
+    return;
+  }
+  if (!verdictWorkerEnabled()) return;
+  generateVerdictAsync({
+    tenantId,
+    detectionId,
+    attackId: payload.attackId,
+    capecId: payload.capecId,
+    cweId: payload.cweId,
+    tacticKo: contract.ontology.tactic,
+    confidence: contract.risk.confidence,
+    baseScore: contract.risk.base_score,
+    statusMultiplier: contract.risk.status_multiplier,
+    assetMultiplier: contract.risk.asset_multiplier,
+    timeDecay: contract.risk.time_decay,
+    eventScore: contract.risk.final_event_score,
+    heuristicVerdict: contract.xai.llm_verdict,
+    maskedPayload: contract.xai.raw_payload,
+  });
 }
 
 export function createApiApp(): Express {
@@ -2006,16 +2048,71 @@ ${capecCatalog}
         res.status(422).json({ error: '저장된 이벤트 페이로드가 계약 스키마와 일치하지 않습니다.' });
         return;
       }
-      res.json(
-        buildDetectionContract(
-          tenantId,
-          found.payload,
-          stored.map((entry) => entry.payload)
-        )
+      const contract = buildDetectionContract(
+        tenantId,
+        found.payload,
+        stored.map((entry) => entry.payload)
       );
+      // [P3] 캐시된 LLM 판정 우선, 미스 시 백그라운드 워커 트리거.
+      attachWorkerVerdict(tenantId, detectionId, found.payload, contract);
+      res.json(contract);
     } catch (err) {
       console.error('[v1/detections] 조회 실패:', err);
       res.status(500).json({ error: '이벤트를 불러오지 못했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [P3] LLM 판정 근거 폴링 엔드포인트 — 클라이언트가 휴리스틱 표시 후
+  // 워커 판정으로 격상(upgrade)할 때 사용한다. 캐시 미스면 휴리스틱을 즉시
+  // 반환하고 생성을 트리거한다(worker_pending=true). 인증·테넌트 스코프는
+  // /api/v1/detections/:id와 동일한 게이트를 따른다.
+  // =========================================================================
+  app.get('/api/v1/detections/:id/verdict', async (req, res) => {
+    const detectionId = req.params.id;
+    if (typeof detectionId !== 'string' || detectionId.length === 0 || detectionId.length > 128) {
+      res.status(400).json({ error: 'detection id는 1~128자 문자열이어야 합니다.' });
+      return;
+    }
+    try {
+      const tenantId = tenantIdOf(req);
+      const stored = await getPersistStore().loadEvents(tenantId);
+      const found = stored.find((entry) => entry.id === detectionId);
+      if (!found) {
+        res.status(404).json({ error: '탐지 이벤트를 찾을 수 없습니다.' });
+        return;
+      }
+      if (!isAnalyzedEventPayload(found.payload)) {
+        res.status(422).json({ error: '저장된 이벤트 페이로드가 계약 스키마와 일치하지 않습니다.' });
+        return;
+      }
+      const cached = getCachedVerdict(tenantId, detectionId);
+      if (cached) {
+        res.json({
+          detection_id: detectionId,
+          source: 'worker',
+          verdict: cached.verdict,
+          generated_at: cached.generatedAt,
+          worker_pending: false,
+        });
+        return;
+      }
+      const contract = buildDetectionContract(
+        tenantId,
+        found.payload,
+        stored.map((entry) => entry.payload)
+      );
+      attachWorkerVerdict(tenantId, detectionId, found.payload, contract);
+      res.json({
+        detection_id: detectionId,
+        source: 'heuristic',
+        verdict: contract.xai.llm_verdict,
+        generated_at: null,
+        worker_pending: verdictWorkerEnabled(),
+      });
+    } catch (err) {
+      console.error('[v1/detections/verdict] 조회 실패:', err);
+      res.status(500).json({ error: '판정을 불러오지 못했습니다.' });
     }
   });
 

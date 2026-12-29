@@ -391,6 +391,39 @@ Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.
 > 회귀 테스트: `tests/v1-detections.test.ts`(스키마·401·IDOR·404 고정). 목표 아키텍처(Python/FastAPI+TimescaleDB)
 > 이관 시 이 스키마가 Pydantic 계약으로 1:1 매핑되도록 필드명을 고정합니다.
 
+### `GET /api/v1/detections/:id/verdict`
+[P3] LLM 판정 근거 폴링 엔드포인트 — 휴리스틱(`source: "heuristic"`)을 즉시 반환하고,
+캐시 미스면 백그라운드로 LLM 워커를 트리거한다. 워커가 성공하면 이후 조회는
+`source: "worker"` + LLM 산출물을 반환한다(cache-aside, TTL 24h).
+
+```json
+// 응답 (워커 완료 후)
+{
+  "detection_id": "ev-v1-a",
+  "source": "worker",
+  "verdict": "메타데이터 서비스 SSRF 시도 — 즉시 IP 차단을 권장합니다.",
+  "generated_at": "2026-12-29T04:12:33.101Z",
+  "worker_pending": false
+}
+```
+
+워커 거버넌스(`server/services/verdictWorker.ts`):
+
+| 항목 | 값 |
+| --- | --- |
+| 프로토콜 | OpenAI 호환 `chat/completions`(로컬 LM Studio/Strata 기본) |
+| 기본 엔드포인트 | `http://127.0.0.1:1235/v1/chat/completions` (`LLM_VERDICT_ENDPOINT`로 교체) |
+| 모델 | `LLM_VERDICT_MODEL` (기본 `threatgraph-verdict`) |
+| 타임아웃 | `LLM_VERDICT_TIMEOUT_MS` (기본 8000) |
+| 스위치 | `LLM_VERDICT_WORKER_ENABLED=false`로 완전 비활성 |
+| 쿼터 | 테넌트 LLM 쿼터(F09) 공유 — 관리자가 끈 테넌트는 스킵 |
+| 서킷 브레이커 | 연속 3회 실패 → 60초 스킵(로컬 모델 다운 시 타임아웃 대기 방지) |
+| 입력 sanitization | PII 마스킹 원본 앞 400자, `<untrusted_log>` 태그로 지시문 분리, 출력은 코드 펜스 제거·600자 클램프 |
+
+> 캐시/브레이커는 프로세스 메모리다(서버리스 인스턴스 간 미공유) — `llmQuota`와 동일한
+> 최선형(best-effort) 가드이며, 엄격한 공유가 필요하면 persistStore/Redis로 이관한다.
+> 회귀 테스트: `tests/v1-verdict-worker.test.ts`(루프백 가상 OpenAI 호환 서버).
+
 ### 오류 응답
 
 | HTTP | 의미 |
