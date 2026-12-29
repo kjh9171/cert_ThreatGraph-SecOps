@@ -1701,6 +1701,9 @@ export default function App() {
             <IngestionStatusView
               events={platformEvents}
               collectors={collectors}
+              range={globalRange}
+              rangeLabel={RANGE_LABEL[globalRange]}
+              pipelineStatus={DEMO_MODE ? demoPipelineStatus : pipelineStatus}
               onToggleCollector={(id, enabled) => { setCollectors((prev) => prev.map((c) => (c.id === id ? { ...c, enabled } : c))); notify(enabled ? '수집기를 재개했습니다.' : '수집기를 일시정지했습니다.'); }}
               onNavigateToConfig={() => navigateTo('log-collection')}
               notify={notify}

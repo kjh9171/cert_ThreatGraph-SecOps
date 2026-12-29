@@ -1,6 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { Eye, FlaskConical, Pause, Play, Save, X } from 'lucide-react';
-import type { EnrichedSecurityEvent, LogCollectorConfig, LogFormat } from '../types/security';
+import type {
+  EnrichedSecurityEvent,
+  LogCollectorConfig,
+  LogFormat,
+  PipelineStatusResponse,
+} from '../types/security';
+import {
+  filterEventsByRange,
+  rangeBucketConfig,
+  sortRecentFirst,
+  type IngestionRange,
+} from '../lib/ingestionRange';
 import { extractKeywords } from '../lib/riskExplainer';
 import { extractStatusCode } from '../lib/riskScore';
 import { Card, EmptyState, HourlyBars, hourlyBuckets } from './SecOpsShared';
@@ -10,6 +21,11 @@ import { formatTimestamp, labelBadgeClass } from '../lib/eventEnrichment';
 interface Props {
   events: EnrichedSecurityEvent[];
   collectors: LogCollectorConfig[];
+  /** 전역 기간(?range=) — 추이 버킷·수집 건수·상세 표에 반영된다 */
+  range: IngestionRange;
+  rangeLabel: string;
+  /** 서버 파이프라인 상태(프로덕션 API 또는 데모 합성) — 없으면 상태 카드가 빈 안내를 표시 */
+  pipelineStatus?: PipelineStatusResponse | null;
   onToggleCollector: (id: string, enabled: boolean) => void;
   onNavigateToConfig: () => void;
   /** 파싱 설정 저장 (전역 스토어·감사로그에 전파) */
@@ -85,6 +101,9 @@ function testParse(raw: string, format: LogFormat): ParsedField[] {
 export const IngestionStatusView: React.FC<Props> = ({
   events,
   collectors,
+  range,
+  rangeLabel,
+  pipelineStatus = null,
   onToggleCollector,
   onNavigateToConfig,
   onUpdateCollectorConfig,
@@ -97,8 +116,20 @@ export const IngestionStatusView: React.FC<Props> = ({
   const [parseResult, setParseResult] = useState<ParsedField[] | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
 
-  const hourly = useMemo(() => hourlyBuckets(events.map((e) => e.timestamp), 1, 12), [events]);
-  const eps = hourly[hourly.length - 1]?.count ?? 0;
+  // [range 반영] 전역 기간(?range=)으로 이벤트를 거른 뒤 기간별 버킷으로 추이를 만든다.
+  const rangeEvents = useMemo(() => filterEventsByRange(events, range), [events, range]);
+  const bucketConfig = rangeBucketConfig(range);
+  const hourly = useMemo(
+    () =>
+      hourlyBuckets(
+        rangeEvents.map((e) => e.timestamp),
+        bucketConfig.bucketHours,
+        bucketConfig.bucketCount
+      ),
+    [rangeEvents, bucketConfig.bucketHours, bucketConfig.bucketCount]
+  );
+  const lastBucketCount = hourly[hourly.length - 1]?.count ?? 0;
+  const recentEvents = useMemo(() => sortRecentFirst(rangeEvents).slice(0, 10), [rangeEvents]);
 
   // [F01 수정] 수집기가 없으면 목업(가짜) 수집기 행을 표시하지 않는다.
   // 빈 목록은 아래 EmptyState("등록된 수집기가 없습니다…")로 안내된다.
@@ -132,6 +163,51 @@ export const IngestionStatusView: React.FC<Props> = ({
 
   return (
     <div className="space-y-5 text-[15px]">
+      <Card
+        title="파이프라인 상태 (서버)"
+        desc={
+          pipelineStatus
+            ? `기준 시각 ${formatTimestamp(pipelineStatus.generatedAt)} · 저장소 ${pipelineStatus.storageKind} · 이벤트 총 ${pipelineStatus.events.total}건(24h ${pipelineStatus.events.last24h}건)`
+            : '서버 파이프라인 상태 (GET /api/v1/pipeline/status)'
+        }
+      >
+        {pipelineStatus === null ? (
+          <EmptyState message="파이프라인 상태를 불러오지 못했습니다. 로그인 상태와 서버 연결을 확인하세요." />
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-3">
+            {(
+              [
+                ['ingest', '수집'],
+                ['api', 'API'],
+                ['storage', '저장'],
+              ] as const
+            ).map(([stageId, stageLabel]) => {
+              const stage = pipelineStatus.stages.find((s) => s.id === stageId);
+              const dotClass =
+                stage?.health === 'ok'
+                  ? 'bg-emerald-500'
+                  : stage?.health === 'degraded'
+                    ? 'bg-amber-500'
+                    : 'bg-slate-300 dark:bg-slate-600';
+              return (
+                <div key={stageId} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2 w-2 rounded-full ${dotClass}`} aria-hidden="true" />
+                    <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">{stageLabel}</span>
+                    <span className="ml-auto font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                      {stage?.metric ?? '-'}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    {stage?.detail ?? '상태 정보 없음'}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
       <Card title="수집기 상태" desc="HTTP · SMTP · WAF · FW 수집기 활성/일시정지" right={
         <button type="button" onClick={onNavigateToConfig} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">로그 수집 설정으로</button>
       }>
@@ -146,7 +222,7 @@ export const IngestionStatusView: React.FC<Props> = ({
                   <span className={`h-2.5 w-2.5 rounded-full ${enabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'}`} />
                   <span className="font-medium text-slate-800 dark:text-slate-100">{r.name}</span>
                   <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{r.sourceType} · {draftFor(r).format.toUpperCase()}</span>
-                  <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">최근 수집 {r.lastCollectedCount ?? events.filter((e) => e.sourceType === r.sourceType).length}건 · {r.lastCollectedAt ?? '실시간'}</span>
+                  <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">최근 수집 {r.lastCollectedCount ?? rangeEvents.filter((e) => e.sourceType === r.sourceType).length}건 · {r.lastCollectedAt ?? '실시간'}</span>
                   <span className={`ml-auto rounded border px-1.5 py-0.5 text-xs font-semibold ${enabled ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'}`}>
                     {enabled ? '수집중' : '일시정지'}
                   </span>
@@ -225,13 +301,13 @@ export const IngestionStatusView: React.FC<Props> = ({
         </div>
       </Card>
 
-      <Card title="EPS 추이 (이벤트/시)" desc={`최근 시간대 탐지 ${eps}건`}>
-        {events.length === 0 ? <EmptyState message="EPS 데이터가 없습니다." /> : <HourlyBars buckets={hourly} />}
+      <Card title={`이벤트 추이 (${rangeLabel})`} desc={`기간 내 ${rangeEvents.length}건 · 최근 구간 ${lastBucketCount}건/${bucketConfig.unitLabel} (${bucketConfig.bucketCount}개 구간)`}>
+        {rangeEvents.length === 0 ? <EmptyState message="해당 기간의 이벤트 데이터가 없습니다." /> : <HourlyBars buckets={hourly} />}
       </Card>
 
-      <Card title="수집 이벤트 상세 내역" desc="최근 수집 이벤트 — 행 클릭 시 원본(Raw) 페이로드와 파싱 결과를 확인합니다.">
-        {events.length === 0 ? (
-          <EmptyState message="수집된 이벤트가 없습니다. 로그 수집 설정에서 파일을 업로드하세요." />
+      <Card title="수집 이벤트 상세 내역" desc={`${rangeLabel} 기준 최근 수집 이벤트 — 행 클릭 시 원본(Raw) 페이로드와 파싱 결과를 확인합니다.`}>
+        {rangeEvents.length === 0 ? (
+          <EmptyState message="해당 기간에 수집된 이벤트가 없습니다. 로그 수집 설정에서 파일을 업로드하세요." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-left text-sm">
@@ -239,7 +315,7 @@ export const IngestionStatusView: React.FC<Props> = ({
                 <th className="py-2 pr-3 font-medium">수집 시각</th><th className="py-2 pr-3 font-medium">출발지 → 자산</th><th className="py-2 pr-3 font-medium">공격 유형</th><th className="py-2 pr-3 font-medium">소스</th><th className="py-2 pr-3 font-medium">라벨</th><th className="py-2 font-medium">상세</th>
               </tr></thead>
               <tbody>
-                {events.slice(0, 10).map((e) => (
+                {recentEvents.map((e) => (
                   <tr key={e.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800/60 dark:hover:bg-slate-800/40" onClick={() => setDetailId(e.id)}>
                     <td className="whitespace-nowrap py-2.5 pr-3 font-mono text-xs tabular-nums">{formatTimestamp(e.timestamp)}</td>
                     <td className="py-2.5 pr-3 font-mono text-xs">{e.srcIp} → {e.dstAsset.name}:{e.dstPort}</td>
