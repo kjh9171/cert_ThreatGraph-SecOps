@@ -13,6 +13,10 @@
  *   요청마다 타임아웃을 기다리지 않도록).
  * - 엔드포인트는 루프백만 허용하지는 않지만, 기본값을 로컬(LM Studio
  *   127.0.0.1:1235)으로 두고 외부 클라우드 URL은 환경 변수로만 지정한다.
+ * - 추론 모델 게이트: LLM_VERDICT_DISABLE_THINKING=true일 때만
+ *   chat_template_kwargs.enable_thinking=false를 전송한다(Strata qwen4 등
+ *   추론 모델이 reasoning 토큰으로 max_tokens를 소진해 content가 비는 문제
+ *   방지). 기본값 false — LM Studio 경로의 요청 본문은 무변경이다.
  *
  * 서버리스 한계: 캐시/브레이커는 프로세스 메모리다(인스턴스 간 미공유).
  * 엄격한 공유가 필요하면 persistStore/Redis로 이관한다(llmQuota와 동일 패턴).
@@ -90,6 +94,11 @@ function timeoutMs(): number {
 
 function workerEnabledByEnv(): boolean {
   return (process.env.LLM_VERDICT_WORKER_ENABLED ?? 'true').toLowerCase() === 'true';
+}
+
+/** 추론(reasoning) 모델용 thinking-off 게이트 — 기본값 false면 요청 본문을 건드리지 않는다. */
+function disableThinkingByEnv(): boolean {
+  return (process.env.LLM_VERDICT_DISABLE_THINKING ?? 'false').toLowerCase() === 'true';
 }
 
 /** 워커 사용 여부 — 환경 스위치 + 서킷 브레이커 상태. */
@@ -240,6 +249,7 @@ export async function generateVerdict(req: VerdictRequest): Promise<string | nul
         model: modelName(),
         temperature: 0.2,
         max_tokens: 220,
+        ...(disableThinkingByEnv() ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },

@@ -1,12 +1,14 @@
 /**
  * [P3] LLM 판정 근거 워커 — 실모델 e2e 검증 스크립트 (턴키).
  *
- * 실행: `npm run e2e:verdict`
+ * 실행: `npm run e2e:verdict` (LM Studio 코더)
+ *       `npm run e2e:verdict -- --engine strata` (로드된 Strata 실모델)
  *
  * 옵션:
  *   --mock               실모델 없이 내장 가상 OpenAI 호환 서버로 HTTP 배선 검증
  *   --base-url <url>     이미 떠 있는 dev 서버 사용(반드시 LLM_VERDICT_* env로 기동)
- *   --model <id>         LM Studio 모델 ID 지정(기본: 로드된 비임베딩 모델 자동 감지)
+ *   --model <id>         모델 ID 지정(기본: 선택 엔진에서 로드된 모델 자동 감지)
+ *   --engine <name>      lmstudio(기본) | strata — 실모델 공급 엔진 선택
  *   --port <n>           서버 spawn 전용 포트(기본 3211 — 사용자 dev 서버 3210 점유 안 함)
  *   --poll-timeout <ms>  워커 판정 캐시 도착 대기(기본 120000)
  *
@@ -15,6 +17,9 @@
  *   - Strata ⊕ LM Studio 모델 동시 로드 → 중단(OOM·가드레일 차단 위험)
  *   - LLM 엔드포인트는 루프백(127.0.0.1/localhost)만 허용
  *   - 스크립트는 절대 모델 로드(lms load)를 시도하지 않는다 — JITL 자동 로드 유발 요청도 전송하지 않음
+ *   - --engine strata: 이미 로드된 Strata(127.0.0.1:8080)를 공급 엔진으로 사용한다.
+ *     LM Studio 모델이 로드돼 있지 않음을(lms ps) 전제로 하며 동시 로드면 중단된다.
+ *     엔진 전환 없이 실모델 e2e를 완료하는 경로다(증분 검증 완료 시 기본값 불변).
  *
  * 검증 흐름(성공 경로):
  *   local-dev 로그인 → SSRF 이벤트 시드(persist) → 계약 API 조회(휴리스틱 확인)
@@ -41,6 +46,7 @@ const REPO_ROOT = resolve(import.meta.dirname, '..');
 
 interface Options {
   mock: boolean;
+  engine: 'lmstudio' | 'strata';
   baseUrl: string | null;
   model: string | null;
   port: number;
@@ -50,6 +56,7 @@ interface Options {
 function parseArgs(argv: string[]): Options {
   const opts: Options = {
     mock: false,
+    engine: 'lmstudio',
     baseUrl: null,
     model: null,
     port: 3211,
@@ -59,6 +66,13 @@ function parseArgs(argv: string[]): Options {
     const arg = argv[i];
     if (arg === '--mock') {
       opts.mock = true;
+    } else if (arg === '--engine') {
+      const value = argv[i + 1];
+      if (value !== 'lmstudio' && value !== 'strata') {
+        throw new Error(`--engine은 lmstudio|strata여야 합니다(받음: ${value ?? '없음'})`);
+      }
+      opts.engine = value;
+      i += 1;
     } else if (arg === '--base-url') {
       opts.baseUrl = argv[i + 1] ?? null;
       i += 1;
@@ -205,6 +219,32 @@ async function isStrataLoaded(): Promise<boolean> {
   }
 }
 
+interface StrataState {
+  reachable: boolean;
+  loadedModels: string[];
+}
+
+/** Strata(127.0.0.1:8080) 도달성 + status=loaded 모델 목록. (--engine strata 전용) */
+async function probeStrata(): Promise<StrataState> {
+  const state: StrataState = { reachable: false, loadedModels: [] };
+  try {
+    const resp = await fetchJson('http://127.0.0.1:8080/v1/models', {}, 3_000);
+    if (!resp.ok) return state;
+    state.reachable = true;
+    const body = (await resp.json()) as {
+      data?: Array<{ id?: unknown; status?: { value?: unknown } }>;
+    };
+    if (Array.isArray(body.data)) {
+      state.loadedModels = body.data
+        .filter((m) => m?.status?.value === 'loaded' && typeof m.id === 'string' && m.id.length > 0)
+        .map((m) => m.id as string);
+    }
+  } catch {
+    state.reachable = false;
+  }
+  return state;
+}
+
 function pickVerdictModel(lm: LmState, override: string | null): string | null {
   if (override !== null && override.length > 0) return override;
   const nonEmbedding = (id: string): boolean => !id.includes('embed');
@@ -269,7 +309,12 @@ interface SpawnedServer {
 const E2E_DEV_PASSWORD = 'ThreatGraph!Dev'; // auth.ts local-dev 기본값과 동일
 const E2E_AUTH_SECRET = 'e2e-verdict-worker-secret-do-not-use-in-prod';
 
-async function startDevServer(port: number, llmEndpoint: string, llmModel: string): Promise<SpawnedServer> {
+async function startDevServer(
+  port: number,
+  llmEndpoint: string,
+  llmModel: string,
+  extraEnv: Record<string, string> = {}
+): Promise<SpawnedServer> {
   const dataDir = mkdtempSync(join(tmpdir(), 'tg-e2e-verdict-'));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -288,6 +333,7 @@ async function startDevServer(port: number, llmEndpoint: string, llmModel: strin
     LLM_VERDICT_ENDPOINT: llmEndpoint,
     LLM_VERDICT_MODEL: llmModel,
     LLM_VERDICT_WORKER_ENABLED: 'true',
+    ...extraEnv,
   };
   delete env.GEMINI_API_KEY; // 결정론적 실행 — Gemini 키가 있으면 휴리스틱 경로가 바뀔 수 있음
   const child = spawn('npx', ['tsx', 'server.ts'], {
@@ -441,6 +487,7 @@ async function main(): Promise<number> {
   // --- 섹션 A: 엔진 가드레일 사전 점검(--mock 제외) ---
   let llmEndpoint = 'http://127.0.0.1:1235/v1/chat/completions';
   let llmModel = 'threatgraph-verdict';
+  let llmExtraEnv: Record<string, string> = {};
   let mock: MockLlm | null = null;
 
   if (opts.mock) {
@@ -448,6 +495,60 @@ async function main(): Promise<number> {
     mock = await startMockLlm();
     llmEndpoint = `${mock.origin}/v1/chat/completions`;
     llmModel = 'mock-verdict';
+  } else if (opts.engine === 'strata') {
+    // [--engine strata] 이미 로드된 Strata를 공급 엔진으로 사용(엔진 전환 없음).
+    // 단일 엔진 원칙: LM Studio 모델이 로드돼 있으면 중단한다.
+    llmEndpoint = 'http://127.0.0.1:8080/v1/chat/completions';
+    const strata = await probeStrata();
+    const lm = await probeLmStudio();
+    const loadedStrata = strata.loadedModels.filter((id) => !id.includes('embed'));
+    const targetModel =
+      opts.model ?? (loadedStrata.length > 0 ? loadedStrata[0] : null);
+    const lmLoaded = lm.loadedModels.filter((id) => !id.includes('embed'));
+    const dualLoaded = lm.lmsAvailable && lmLoaded.length > 0;
+
+    record('Strata 서버 도달(127.0.0.1:8080)', strata.reachable,
+      strata.reachable ? '' : '서버 다운 — Strata 구동 여부를 확인하세요');
+    record('Strata 모델 로드 상태',
+      targetModel !== null && strata.loadedModels.includes(targetModel),
+      targetModel ?? '로드된 모델 없음 — Strata에 모델을 먼저 로드하세요');
+    record('단일 엔진 원칙(LM Studio 모델 미로드)', !dualLoaded,
+      dualLoaded
+        ? `LM Studio 모델 로드 중(${lmLoaded[0]}) — Strata와 동시 로드 상태`
+        : lm.lmsAvailable
+          ? 'LM Studio 모델 미로드'
+          : 'lms CLI 없음 — 로드 상태 미확인이나 Strata 단독 공급으로 진행');
+    record('LLM 엔드포인트 루프백 전용', isLoopbackHost(new URL(llmEndpoint).hostname), '127.0.0.1:8080');
+
+    const engineOk =
+      strata.reachable &&
+      targetModel !== null &&
+      strata.loadedModels.includes(targetModel) &&
+      !dualLoaded;
+    if (!engineOk) {
+      console.error(
+        [
+          '',
+          '[e2e] 엔진 가드레일 미충족(--engine strata) — 실모델 e2e를 진행할 수 없습니다.',
+          '',
+          '수동 절차(단일 엔진 원칙, 32GB 통합 메모리 공유):',
+          '  1) Strata 구동 + 모델 로드 확인: curl http://127.0.0.1:8080/v1/models',
+          '  2) LM Studio 모델이 로드돼 있으면 언로드(lms unload 또는 LM Studio에서 제거)',
+          '  3) npm run e2e:verdict -- --engine strata',
+          '',
+          '배선만 먼저 검증하려면: npm run e2e:verdict -- --mock',
+          '',
+        ].join('\n')
+      );
+      record('엔진 가드레일 종합', false);
+      return printSummary();
+    }
+    llmModel = targetModel;
+    // Strata(qwen4)는 추론 모델 — thinking-off + 넉넉한 타임아웃을 명시한다.
+    llmExtraEnv = {
+      LLM_VERDICT_DISABLE_THINKING: 'true',
+      LLM_VERDICT_TIMEOUT_MS: '60000',
+    };
   } else {
     const lm = await probeLmStudio();
     const strataLoaded = await isStrataLoaded();
@@ -511,7 +612,7 @@ async function main(): Promise<number> {
     }
   } else {
     try {
-      server = await startDevServer(opts.port, llmEndpoint, llmModel);
+      server = await startDevServer(opts.port, llmEndpoint, llmModel, llmExtraEnv);
       origin = server.origin;
       record('dev 서버 기동(spawn, 임시 데이터 디렉토리)', true, `port ${opts.port}`);
     } catch (err) {
