@@ -1,6 +1,6 @@
 # ThreatGraph SecOps — 완료 매트릭스와 다음 단계 (PM 상태 문서)
 
-> 갱신: 2026-12-29 · 기준: `main` HEAD `b393c78` · 검증: lint 0에러 · build 성공 · 테스트 106/106 · CI green · 프로덕션 배포 Ready
+> 갱신: 2026-12-29 · 기준: `main` HEAD `ba9cf7d` · 검증: lint 0에러 · build 성공 · 테스트 106/106 · CI green · 프로덕션 배포 Ready
 
 ## 1. 출시 관문 상태 (개선조사서 §4 기준)
 
@@ -23,6 +23,8 @@
 | `03f934d` | XAI 판정 등급을 Risk Level 밴드(80/60/30) 단일 소스로 통일 |
 | `2f1ce4c` | P3 LLM 판정 근거 워커 — cache-aside·서킷 브레이커·쿼터 게이트·루프백 전용 + `GET /api/v1/detections/:id/verdict` 폴링 |
 | `a7b88e8`/`b393c78` | P4 TimescaleDB 이관 스파이크 — 실측 22/22, 리포트, 타깃 스키마, `MIGRATION_SCHEMA_FILE` 화이트리스트 |
+| `85523cd` | P3 실모델 e2e 턴키 — `npm run e2e:verdict`(엔진 가드레일 사전점검 + spawn 고립 + `--mock` 9/9) |
+| `ba9cf7d` | 정답셋 평가 하네스 — 시드 49엔트리(공격 40/정상 9) + 고립 spawn 평가 + 베이스라인 49/49(오탐률 0·미탐률 0), `npm run eval` |
 
 ## 3. 다음 단계 백로그 (우선순위)
 
