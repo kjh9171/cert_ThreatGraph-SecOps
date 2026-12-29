@@ -29,7 +29,7 @@
 | 순위 | 항목 | 유형 | 근거·공수 |
 | --- | --- | --- | --- |
 | 1 | **P3 워커 실모델 e2e** — 턴키 준비 완료(`npm run e2e:verdict`). 실모델 실행만 엔진 전환 후 가능: ①Strata 언로드 ②`lms load <qwen3.8 코더>` ③`npm run e2e:verdict`. 배선은 `--mock` 9/9 검증 | 사용자 액션 필요(단일 엔진 원칙) | `scripts/e2e_verdict_worker.ts` — 엔진 가드레일 사전점검(미로드/이중로드 자동 중단), spawn 서버 고립(임시 DEV_DATA_DIR·포트 3211·DATABASE_URL 빈값 선점), heuristic→worker 전이+지연+LLM 대체 검증 |
-| 2 | **표본 로그 정답셋 구축** — 정상·공격 각 200건 이상으로 오탐률·미탐률 측정 | 사업(출시 전 필수) | 조사서 §5. 세일즈 materials의 근거 데이터 |
+| 2 | **표본 로그 정답셋 구축** — 하네스 완료: `npm run eval`(49엔트리=공격 40/정상 9, 베이스라인 TP 40·TN 9, 오탐률 0·미탐률 0). **남은 일: 정상·공격 각 200건 이상 확장** — 시드셋은 규칙 파생(순환)이라 파이프라인 정상성 검증용, 실전 오탐·미탐 측정은 실로그 확장 후 | 사업(출시 전 필수) | 조사서 §5. 세일즈 materials의 근거 데이터 |
 | 3 | **잠재 고객 인터뷰 5~10곳** — 사용 로그 형식·지불 의향 | 사업 | 조사서 §5 |
 | 4 | P4 스파이크 후속 검증 4건 — 프로덕션 규모 성능, Timescale Cloud 관리형 특이사항, Neon→Timescale 데이터 복사 리허설, Better Auth 코어 테이블 리허설 | 기술 | `docs/spikes/P4-timescaledb.md` §6. 이관 발동 시 선행 |
 | 5 | P4 이관 발동 조건 모니터링 — ①audit_logs 수천만 행 DELETE 부하 ②컴플라이언스 보존 자동화 요구 ③시계열 집계 요구 | 기술(관찰) | `docs/spikes/P4-timescaledb.md` §5. 충족 시 이관 착수(0.5~1일) |
@@ -42,3 +42,4 @@
 - **로컬 dev 서버**: `tsx server.ts`는 파일 감시가 없으므로 서버 코드 변경 후 수동 재시작 필요.
 - **커밋 규율**: `git add -A`는 작업 트리의 사용자 파일을 혼입할 수 있음(선례: `a7b88e8` 디자인 PNG) — 스테이징은 명시적 파일 지정 우선, 커밋 전 `git status` 확인.
 - **CI**: GitHub Actions `verify` 잡(lint+build+test) — 푸시 후 `gh run watch <id> --exit-status`로 감시, Vercel은 main 푸시 시 자동 프로덕션 배포.
+- **정답셋 평가 하네스**: `npm run eval` — 고립 spawn 서버(포트 3212·DATABASE_URL 빈값 선점·GEMINI 키 제거·임시 DEV_DATA_DIR)에서 엔트리당 1콜 `POST /api/analyze-logs` → 결정론적 휴리스틱+Sigma 베이스라인 측정. 지표: 탐지 재현율·기법 정확도·미탐률·오탐률·정밀도·엄격 정확도. 베이스라인(2026-12-29) 49/49 정답(`reports/eval/baseline-2026-12-29.json`) — 시드셋(`eval/ground-truth.jsonl`)은 규칙 파생으로 파이프라인 정상성(Sigma>휴리스틱 우선, first-match-wins)·F03/F04 회귀 가드 검증용이며, 실정밀도 측정은 200건 확장에 의존. 타임스탬프 리포트(`reports/eval/eval-*.json`)는 git 제외.

@@ -13,3 +13,6 @@ coverage/
 
 # 루트 수준 디자인 스크린샷·아트워크 (로컬 보존, 버전 관리 제외)
 /*.png
+
+# 정답셋 평가의 타임스탬프 리포트 (베이스라인 reports/eval/baseline-*.json 만 추적)
+reports/eval/eval-*.json
