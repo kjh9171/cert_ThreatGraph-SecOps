@@ -456,6 +456,90 @@ Base URL: 로컬 `http://localhost:3000`, 배포 시 `https://<your-app>.vercel.
 > 최선형(best-effort) 가드이며, 엄격한 공유가 필요하면 persistStore/Redis로 이관한다.
 > 회귀 테스트: `tests/v1-verdict-worker.test.ts`(루프백 가상 OpenAI 호환 서버).
 
+### `POST /api/v1/soar/execute` [Phase 1]
+
+SOAR 승인 실행 엔드포인트 — AI Copilot의 Recommended Actions가 호출한다.
+`requireRole('admin')` + `approved: true` 이중 게이트를 통과해야 실행된다.
+
+```json
+// 요청
+{
+  "action": "block_ip",          // block_ip | isolate_subnet | revoke_credentials | notify_telegram | create_ticket
+  "target": "203.0.113.66",      // block_ip: IP/CIDR, isolate_subnet: CIDR 전용(node:net isIP 검증)
+  "detectionId": "ev-v1-a",      // 선택 — 근거 탐지 ID(128자 클램프)
+  "note": "자동 차단 승인",       // 선택 — 승인 메모(500자 클램프)
+  "approved": true                // 필수 — 누락/false/문자열 "true" 모두 400
+}
+```
+
+```json
+// 응답 200
+{
+  "ok": true,
+  "execution": {
+    "executionId": "soar-<uuid>",
+    "action": "block_ip",
+    "target": "203.0.113.66",
+    "detectionId": "ev-v1-a",
+    "note": "자동 차단 승인",
+    "status": "executed",          // executed | failed
+    "connectorStatus": "pending",  // pending(커넥터 미배선) | sent | failed — 정직 표기
+    "approvedBy": "admin@acme.local",
+    "executedAt": "2026-12-29T05:00:00.000Z"
+  }
+}
+```
+
+거버넌스:
+
+| 항목 | 동작 |
+| --- | --- |
+| 실행 기록 | `audit_logs` 재사용(`action='soar_executed'`, detail에 전체 레코드) — 신규 테이블 없음, 감사 보존정책 자동 적용 |
+| 쓰기 보장 | 감사 기록 실패 시 성공 응답하지 않음(500) — 기록 없는 실행 방지 |
+| `notify_telegram` | `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` 실발송. 미설정 503(기록 안 남김), 전송 실패 시 `failed` 기록 + 502 |
+| 나머지 4개 액션 | `status='executed'` + `connectorStatus='pending'` — 외부 SOAR 커넥터 연동은 Phase 2 |
+| 회귀 테스트 | `tests/v1-soar.test.ts`(401/403/approved 게이트/타깃 검증/테넌트 격리/telegram 503) |
+
+### `GET /api/v1/soar/executions` [Phase 1]
+
+SOAR 실행 이력 조회 — 감사 로그(`soar_executed`)를 파싱해 반환한다. 모든 인증 역할 가능(읽기 전용), 테넌트 스코프 강제.
+
+| 쿼리 | 동작 |
+| --- | --- |
+| `limit` | 1~100 클램핑(기본 20). 비숫자는 기본값 폴백 |
+
+```json
+// 응답 200
+{ "executions": [ /* SoarExecutionRecord[] — 최신순 */ ] }
+```
+
+### `GET /api/v1/pipeline/status` [Phase 1]
+
+6단계 데이터 흐름 상태 — 대시보드 상단 PipelineStatusBar의 데이터 소스.
+`ingest → api → storage → visualize → insight → response` 스테이지별 건강도(`ok`/`idle`/`degraded`)와 24h 집계를 반환한다.
+
+```json
+// 응답 200
+{
+  "generatedAt": "2026-12-29T05:00:00.000Z",
+  "stages": [
+    { "id": "ingest", "health": "ok", "detail": "최근 24시간 SIEM/EDR에서 이벤트 12건 수집", "metric": 12 }
+    // ... api / storage / visualize / insight / response
+  ],
+  "events": { "total": 48, "last24h": 12 },
+  "soar": { "total": 3, "last24h": 1 },
+  "analysis": {
+    "llmEnabled": true, "dailyLimit": 200, "usedToday": 12,
+    "cacheSize": 8, "inflight": 0, "breakerOpen": false,
+    "requestsAttempted": 20, "requestsSucceeded": 19
+  },
+  "storageKind": "file"  // 로컬 파일 스토어 | postgres(Neon)
+}
+```
+
+> 미래 시각 이벤트는 시계 불량 신호로 간주해 24h 창에서 제외된다(오버펄로 방지).
+> 회귀 테스트: `tests/v1-soar.test.ts`(6 스테이지 shape + 집계 경계).
+
 ### 오류 응답
 
 | HTTP | 의미 |

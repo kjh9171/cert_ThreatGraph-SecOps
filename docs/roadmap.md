@@ -1,6 +1,25 @@
 # ThreatGraph SecOps — 완료 매트릭스와 다음 단계 (PM 상태 문서)
 
-> 갱신: 2026-12-29 · 기준: `main` HEAD `ba9cf7d` · 검증: lint 0에러 · build 성공 · 테스트 106/106 · CI green · 프로덕션 배포 Ready
+> 갱신: 2026-12-29 · 기준: `main` HEAD `e8f5944` · 검증: lint 0에러 · build 성공 · 테스트 127/127 · CI green · 프로덕션 배포 Ready
+
+## 0. Phase 1 — 6단계 데이터 흐름 가시화 (2026-12-29 완료)
+
+"[SIEM/EDR 로그] → [API] → [저장] → [Dashboard ↔ AI Copilot] → [위협 인사이트] → [SOAR 플레이북 승인 실행]"
+데이터 흐름을 화면에서 직접 관제하고, 수집/분석/대응/지식·설정의 메뉴 간 유기적 연결을 구현했다.
+
+| 워크스트림 | 내용 | 상태 |
+| --- | --- | --- |
+| 파이프라인 상태 바 | 대시보드 상단 6 스테이지(ingest→api→storage→visualize→insight→response) 건강도(ok/idle/degraded) + 클릭→해당 메뉴 이동 | ✅ `e8f5944` |
+| SOAR 실행 API | `POST /api/v1/soar/execute`(admin+approved 이중 게이트, IP/CIDR 화이트리스트, telegram 실발송) + `GET /api/v1/soar/executions` | ✅ `e8f5944` |
+| 실행 기록 저장 | `audit_logs` 재사용(action='soar_executed') — 신규 테이블 제로, 감사 보존정책 자동 적용, 쓰기 실패 시 성공 응답 거부 | ✅ `e8f5944` |
+| AI Copilot 패널(베타) | 위협 요약 + Recommended Actions(결정론적 파생·승인 모달) + 결정론적 Q&A(환각 금지) + 실행 이력 | ✅ `e8f5944` |
+| 회귀 테스트 | `tests/v1-soar.test.ts` 5건 + `tests/copilot.test.ts` 16건 (총 127/127) | ✅ `e8f5944` |
+
+**Phase 2 확장 지점(보류 확정):** ①Gemini/로컬 LLM 대화형 Copilot(현재는 키워드 규칙 7단계 — 데이터 외 추측 금지 원칙 유지) ②외부 SOAR 커넥터 실배선(현재 4개 액션은 `connectorStatus='pending'` 정직 표기) ③실행 이력 웹훅/알림 연동.
+
+**인프라 도입 보류 결정(타 AI 스펙 대비 편차):** Prisma/Neo4j/React Flow/Recharts는 도입하지 않는다.
+근거: ①`persistStore` 추상화가 이미 DB 시맨틱을 격리하는 seam이므로 ORM 없이도 Neon 스키마 evolves 가능 ②그래프는 `knowledgeBase.ts` 온톨로지 + 결정론적 킬체인으로 충분(Neo4j는 운영 비용 대비 이득 불명) ③차트는 자체 SVG/Canvas 렌더로 요구사항 충족(Recharts는 번들 크기만 증가).
+**발동 조건:** ①테넌트 스키마가 마이그레이션 주 1회 이상으로 복잡해지면 → Prisma ②공격 체인 쿼리가 5-hop 이상 심화/그래프 순회가 성능 병목이 되면 → Neo4j ③차트 요건이 인터랙티브 분석(드릴다운·브러시)으로 확장되면 → Recharts. 각 발동 시 `docs/spikes/` 리서치 선행.
 
 ## 1. 출시 관문 상태 (개선조사서 §4 기준)
 
@@ -25,6 +44,7 @@
 | `a7b88e8`/`b393c78` | P4 TimescaleDB 이관 스파이크 — 실측 22/22, 리포트, 타깃 스키마, `MIGRATION_SCHEMA_FILE` 화이트리스트 |
 | `85523cd` | P3 실모델 e2e 턴키 — `npm run e2e:verdict`(엔진 가드레일 사전점검 + spawn 고립 + `--mock` 9/9) |
 | `ba9cf7d` | 정답셋 평가 하네스 — 시드 49엔트리(공격 40/정상 9) + 고립 spawn 평가 + 베이스라인 49/49(오탐률 0·미탐률 0), `npm run eval` |
+| `e8f5944` | Phase 1 데이터 흐름 가시화 — 파이프라인 상태 바(6 스테이지) + SOAR 승인 실행 API 3종 + AI Copilot 패널(결정론적 추천·Q&A) + 감사 로그 재사용 기록 + 테스트 21건(127/127) |
 
 ## 3. 다음 단계 백로그 (우선순위)
 
@@ -33,10 +53,11 @@
 | 1 | **P3 워커 실모델 e2e** — 턴키 준비 완료(`npm run e2e:verdict`). 실모델 실행만 엔진 전환 후 가능: ①Strata 언로드 ②`lms load <qwen3.8 코더>` ③`npm run e2e:verdict`. 배선은 `--mock` 9/9 검증 | 사용자 액션 필요(단일 엔진 원칙) | `scripts/e2e_verdict_worker.ts` — 엔진 가드레일 사전점검(미로드/이중로드 자동 중단), spawn 서버 고립(임시 DEV_DATA_DIR·포트 3211·DATABASE_URL 빈값 선점), heuristic→worker 전이+지연+LLM 대체 검증 |
 | 2 | **표본 로그 정답셋 구축** — 하네스 완료: `npm run eval`(49엔트리=공격 40/정상 9, 베이스라인 TP 40·TN 9, 오탐률 0·미탐률 0). **남은 일: 정상·공격 각 200건 이상 확장** — 시드셋은 규칙 파생(순환)이라 파이프라인 정상성 검증용, 실전 오탐·미탐 측정은 실로그 확장 후 | 사업(출시 전 필수) | 조사서 §5. 세일즈 materials의 근거 데이터 |
 | 3 | **잠재 고객 인터뷰 5~10곳** — 사용 로그 형식·지불 의향 | 사업 | 조사서 §5 |
-| 4 | P4 스파이크 후속 검증 4건 — 프로덕션 규모 성능, Timescale Cloud 관리형 특이사항, Neon→Timescale 데이터 복사 리허설, Better Auth 코어 테이블 리허설 | 기술 | `docs/spikes/P4-timescaledb.md` §6. 이관 발동 시 선행 |
-| 5 | P4 이관 발동 조건 모니터링 — ①audit_logs 수천만 행 DELETE 부하 ②컴플라이언스 보존 자동화 요구 ③시계열 집계 요구 | 기술(관찰) | `docs/spikes/P4-timescaledb.md` §5. 충족 시 이관 착수(0.5~1일) |
-| 6 | Vercel Pro 전환 결정 + LLM 1회 분석 원가 검증 | 사업 | 조사서 §2.1·§5. 트래픽/비용 데이터 확보 후 |
-| 7 | 상표·서비스명 중복 확인 | 사업 | 조사서 §5 |
+| 4 | **Phase 2 — Copilot LLM 대화형 + SOAR 실커넥터** — ①로컬 LLM 라우팅으로 Q&A를 대화형 확장(환각 가드: 근거 이벤트 ID 인용 강제) ②block_ip/isolate_subnet 실반영(방화벽 API/클라우드 SG) ③실행 이력 웹훅 | 기술 | Phase 1(`e8f5944`)이 게이트·기록·UI 기반 완성 — 커넥터만 배선하면 됨. 단일 엔진 원칙 준수(Strata 종료 후 LM Studio) |
+| 5 | P4 스파이크 후속 검증 4건 — 프로덕션 규모 성능, Timescale Cloud 관리형 특이사항, Neon→Timescale 데이터 복사 리허설, Better Auth 코어 테이블 리허설 | 기술 | `docs/spikes/P4-timescaledb.md` §6. 이관 발동 시 선행 |
+| 6 | P4 이관 발동 조건 모니터링 — ①audit_logs 수천만 행 DELETE 부하 ②컴플라이언스 보존 자동화 요구 ③시계열 집계 요구 | 기술(관찰) | `docs/spikes/P4-timescaledb.md` §5. 충족 시 이관 착수(0.5~1일) |
+| 7 | Vercel Pro 전환 결정 + LLM 1회 분석 원가 검증 | 사업 | 조사서 §2.1·§5. 트래픽/비용 데이터 확보 후 |
+| 8 | 상표·서비스명 중복 확인 | 사업 | 조사서 §5 |
 
 ## 4. 운영 메모
 
