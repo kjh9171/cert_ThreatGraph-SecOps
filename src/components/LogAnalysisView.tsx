@@ -67,7 +67,12 @@ const LABEL_RANK: Record<LabelStatus, number> = {
 
 interface TimeBucket {
   key: string;
+  /** 전체 라벨(MM-DD HH:00) — 바(title) 툴팁용 */
   label: string;
+  /** [P1] X축 짧은 라벨(HH:00) — hideOverlap과 함께 사용 */
+  hourLabel: string;
+  /** [P1] 새 날짜의 첫 버킷 여부 — 날짜 경계 구분선 렌더링용 */
+  isDayStart: boolean;
   total: number;
   riskSum: number;
 }
@@ -118,8 +123,7 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
     ? {
         halfLifeHours: engine.halfLifeHours,
         baseScores: engine.baseScores,
-        assetClampMin: 0.8,
-        assetClampMax: 1.5,
+        // assetClampMin/Max는 riskScore.ts 전역 상수(0.8~1.5)가 기본값으로 적용된다.
         assetCriticality: engine.assetCriticality,
       }
     : undefined;
@@ -158,6 +162,8 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
       const bucket = buckets.get(key) ?? {
         key,
         label: `${key.slice(5, 10)} ${key.slice(11, 13)}:00`,
+        hourLabel: `${key.slice(11, 13)}:00`,
+        isDayStart: false,
         total: 0,
         riskSum: 0,
       };
@@ -165,7 +171,12 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
       bucket.riskSum += event.riskScore;
       buckets.set(key, bucket);
     }
-    return Array.from(buckets.values()).sort((a, b) => a.key.localeCompare(b.key));
+    const ordered = Array.from(buckets.values()).sort((a, b) => a.key.localeCompare(b.key));
+    // [P1] 날짜 경계 마킹 — X축 라벨은 HH:mm만 남기고 날짜 문맥은 구분선/툴팁으로 보완한다.
+    return ordered.map((bucket, index) => ({
+      ...bucket,
+      isDayStart: index > 0 && ordered[index - 1].key.slice(0, 10) !== bucket.key.slice(0, 10),
+    }));
   }, [enriched]);
 
   const portStats = useMemo<PortStat[]>(() => {
@@ -309,25 +320,36 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
             <Clock3 className="h-4 w-4 text-slate-400" />
           </div>
           <div className="flex h-40 items-end gap-2 overflow-x-auto border-b border-slate-200 pb-1 dark:border-slate-800">
-            {timeSeries.map((bucket) => {
-              const height = Math.max(10, Math.round((bucket.total / maxBucket) * 130));
-              const avgRisk = bucket.total ? bucket.riskSum / bucket.total : 0;
-              return (
-                <div key={bucket.key} className="flex min-w-[44px] flex-1 flex-col items-center justify-end gap-1">
-                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                    {bucket.total}
-                  </span>
+            {(() => {
+              // [P1] hideOverlap — X축 라벨은 최대 8개까지만 노출(버킷 수에 따라 간격 축소).
+              const labelStep = Math.max(1, Math.ceil(timeSeries.length / 8));
+              return timeSeries.map((bucket, index) => {
+                const height = Math.max(10, Math.round((bucket.total / maxBucket) * 130));
+                const avgRisk = bucket.total ? bucket.riskSum / bucket.total : 0;
+                const showLabel = index % labelStep === 0;
+                return (
                   <div
-                    className="w-full rounded-t bg-blue-500/80 transition-all hover:bg-blue-600 dark:bg-blue-400/70 dark:hover:bg-blue-300"
-                    style={{ height }}
-                    title={`${bucket.label} · ${bucket.total}건 · 평균 위험 ${avgRisk.toFixed(1)}`}
-                  />
-                  <span className="whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
-                    {bucket.label}
-                  </span>
-                </div>
-              );
-            })}
+                    key={bucket.key}
+                    className={`flex min-w-[44px] flex-1 flex-col items-center justify-end gap-1 ${
+                      bucket.isDayStart ? 'border-l border-slate-200 pl-1.5 dark:border-slate-700' : ''
+                    }`}
+                  >
+                    <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                      {bucket.total}
+                    </span>
+                    <div
+                      className="w-full rounded-t bg-blue-500/80 transition-all hover:bg-blue-600 dark:bg-blue-400/70 dark:hover:bg-blue-300"
+                      style={{ height }}
+                      title={`${bucket.label} · ${bucket.total}건 · 평균 위험 ${avgRisk.toFixed(1)}`}
+                    />
+                    {/* [P1] X축은 HH:mm(버킷 시간)만 표시 — 전체 MM-DD HH:00는 title 툴팁 제공 */}
+                    <span className="whitespace-nowrap font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                      {showLabel ? (index === 0 ? bucket.label : bucket.hourLabel) : ''}
+                    </span>
+                  </div>
+                );
+              });
+            })()}
             {timeSeries.length === 0 && (
               <div className="pb-6 text-xs text-slate-500 dark:text-slate-400">시계열로 표시할 이벤트가 없습니다.</div>
             )}

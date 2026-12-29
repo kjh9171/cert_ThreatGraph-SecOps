@@ -10,7 +10,7 @@ import {
   Code2,
 } from 'lucide-react';
 import type { AssetConfig, ThreatModelResult } from '../types/security';
-import { parseAssetCriticality } from '../lib/validation';
+import { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN, ASSET_CRITICALITY_STEP, parseAssetCriticality } from '../lib/validation';
 
 interface ThreatModelingViewProps {
   threatModel: ThreatModelResult | null;
@@ -171,7 +171,7 @@ export const ThreatModelingView: React.FC<ThreatModelingViewProps> = ({
                 <div key={asset.assetId} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800">
                   <span className="min-w-[180px] flex-1 text-sm font-medium">{asset.name}</span>
                   <input
-                    type="range" min={0.8} max={1.5} step={0.05} value={value}
+                    type="range" min={ASSET_CRITICALITY_MIN} max={ASSET_CRITICALITY_MAX} step={ASSET_CRITICALITY_STEP} value={value}
                     onChange={(e) => onUpdateAssetCriticality(asset.assetId, Number(e.target.value))}
                     className="w-40 accent-blue-600"
                     aria-label={`${asset.name} 중요도`}
@@ -295,7 +295,7 @@ export const ThreatModelingView: React.FC<ThreatModelingViewProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{loading ? 'Gemini 위협 모델링 분석 중...' : '위협 모델링 실행'}</span>
+            <span>{loading ? 'Sigma + 로컬 LLM 위협 모델링 분석 중...' : '위협 모델링 실행'}</span>
           </button>
         </div>
       </form>

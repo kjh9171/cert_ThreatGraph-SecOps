@@ -105,7 +105,12 @@ import { enrichEvents } from './lib/eventEnrichment';
 import { buildRiskExplanation } from './lib/riskExplainer';
 import { applyOverrides, specOrgRiskScore } from './lib/risk-engine';
 import { MOCK_API_KEYS, MOCK_ASSETS, MOCK_AUDIT_LOGS, MOCK_USERS } from './lib/mock-data';
-import { parseAssetCriticality, parseSaturationK } from './lib/validation';
+import {
+  ASSET_CRITICALITY_MAX,
+  ASSET_CRITICALITY_MIN,
+  parseAssetCriticality,
+  parseSaturationK,
+} from './lib/validation';
 import { SecOpsProvider, type GoldLabel, type SecOpsContextFilter, type SecOpsState } from './lib/secops-context';
 
 type ActiveSection =
@@ -125,43 +130,43 @@ type ActiveSection =
 
 type NavItem = { id: ActiveSection; label: string; sub: string; icon: React.FC<{ className?: string }> };
 
-// [F11] 메뉴를 관제 / 분석 / 지식 / 설정 4개 그룹으로 재편한다.
-// - 관제: 실시간 모니터링·수집 현황·킬체인 관제·요약 리포트
-// - 분석: 심층 조사(XAI·로그 흐름·위협 모델링)
-// - 지식: ATT&CK 히트맵·지식 DB·온톨로지(카탈로그 탐색)
-// - 설정: 엔진/연동/RBAC 등 관리 설정·로그 수집 파이프라인 설정
+// [Section 4] 메뉴를 ①수집 / ②분석 / ③대응 / ④지식&설정 4개 그룹으로 재편한다.
+// - 수집: 수집 현황·로그 수집(포맷/업로드/파이프라인) 설정
+// - 분석: 통합 대시보드·로그 분석 & 공격 흐름·위협 상세/XAI 분석·ATT&CK 히트맵
+// - 대응: 킬체인 탐지 관제·위협 모델링·리포트
+// - 지식&설정: 데이터 라벨링 & 지식 DB·온톨로지 & STIX·설정 및 관리
 const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
-    title: '관제',
+    title: '수집',
     items: [
-      { id: 'dashboard', label: '통합 대시보드', sub: 'Risk Score · 경로 · 상위 IP', icon: LayoutDashboard },
       { id: 'ingestion', label: '수집 현황', sub: 'HTTP/SMTP/WAF/FW · EPS', icon: UploadCloud },
-      { id: 'detection', label: '킬체인 탐지 관제', sub: 'Sigma · LLM · 오탐억제', icon: Activity },
-      { id: 'reports', label: '리포트', sub: '일/주간 요약 · CSV · PDF', icon: FileText },
+      { id: 'log-collection', label: '로그 수집 설정', sub: '포맷 · 업로드 · 파이프라인', icon: Database },
     ],
   },
   {
     title: '분석',
     items: [
+      { id: 'dashboard', label: '통합 대시보드', sub: 'Risk Score · 경로 · 상위 IP', icon: LayoutDashboard },
+      { id: 'log-analysis', label: '로그 분석 & 공격 흐름', sub: '시계열 · 포트 · 킬체인', icon: Activity },
       { id: 'analysis', label: '위협 상세 분석', sub: '유형별 탐지 · XAI 근거', icon: ScanSearch },
       { id: 'xai', label: 'XAI 상세 분석', sub: '기여점수 목록 · 근거 드로어', icon: BrainCircuit },
-      { id: 'log-analysis', label: '로그 분석 & 공격 흐름', sub: '시계열 · 포트 · 킬체인', icon: Activity },
-      { id: 'threat-model', label: '위협 모델링', sub: 'DevSecOps 게이트', icon: Shield },
+      { id: 'navigator', label: 'ATT&CK 히트맵', sub: 'Navigator 매트릭스', icon: Grid },
     ],
   },
   {
-    title: '지식',
+    title: '대응',
     items: [
-      { id: 'navigator', label: 'ATT&CK 히트맵', sub: 'Navigator 매트릭스', icon: Grid },
+      { id: 'detection', label: '킬체인 탐지 관제', sub: 'Sigma · LLM · 오탐억제', icon: Activity },
+      { id: 'threat-model', label: '위협 모델링', sub: 'DevSecOps 게이트', icon: Shield },
+      { id: 'reports', label: '리포트', sub: '일/주간 요약 · CSV · PDF', icon: FileText },
+    ],
+  },
+  {
+    title: '지식&설정',
+    items: [
       { id: 'data-labeling', label: '데이터 라벨링 & 지식 DB', sub: 'Gold · RAG · Sigma/STIX', icon: ShieldAlert },
       { id: 'ontology', label: '온톨로지 & STIX', sub: 'CAPEC · CWE · CVE', icon: GitBranch },
-    ],
-  },
-  {
-    title: '설정',
-    items: [
       { id: 'settings', label: '설정 및 관리', sub: '엔진 · 연동 · RBAC · 감사', icon: Settings },
-      { id: 'log-collection', label: '로그 수집 설정', sub: '포맷 · 업로드 · 파이프라인', icon: Database },
     ],
   },
 ];
@@ -216,8 +221,12 @@ function routePath(section: ActiveSection, param?: string): string {
   return param ? `/${SECTION_PATH[section]}/${encodeURIComponent(param)}` : `/${SECTION_PATH[section]}`;
 }
 
+// [P0] 전역 상수(0.8~1.5) 기반 클램프 — M_asset 단일 소스 원칙.
 const clampAssetWeight = (weight: number): number =>
-  Math.max(1, Math.min(2, Number(weight.toFixed(2))));
+  Math.max(
+    ASSET_CRITICALITY_MIN,
+    Math.min(ASSET_CRITICALITY_MAX, Number(weight.toFixed(2)))
+  );
 
 function inferAssetTier(port: number): AssetConfig['tier'] {
   if ([1433, 3306, 5432, 27017].includes(port)) return 'Crown Jewel';
@@ -320,6 +329,47 @@ export default function App() {
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   // [F11] 모바일 햄버거 메뉴(서랍) 열림 상태 — lg 미만 화면에서만 사용한다.
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+
+  // [P0] 데모 모드: GOLD 시드 이벤트(EVT-9011)를 지식 DB 레코드와 연결한다.
+  // 지식 DB 탭이 빈 상태로 시작하지 않고, 검수 큐 → Gold → 지식 DB 적재
+  // 파이프라인의 시드 일관성을 유지한다. payloadHash는 sha256Hex(Web Crypto,
+  // 비동기)이므로 마운트 후 effect에서 생성한다.
+  useEffect(() => {
+    if (!DEMO_MODE) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const seedEvent = (DEMO_SEED?.events ?? []).find((item) => item.id === 'EVT-9011');
+        if (!seedEvent) return;
+        const masked = maskSensitive(seedEvent.rawLog);
+        const payloadHash = await sha256Hex(masked);
+        if (cancelled) return;
+        setKbRecords((prev) => {
+          if (prev.some((record) => record.recordId === seedEvent.id)) return prev;
+          return [
+            {
+              recordId: seedEvent.id,
+              tenantId: 'default',
+              payloadHash,
+              rawMasked: masked,
+              labelStatus: 'GOLD',
+              attackId: seedEvent.attackId,
+              capecId: seedEvent.capecId,
+              cweId: seedEvent.cweId,
+              confidence: Math.max(seedEvent.confidence, 80),
+              ingestedAt: seedEvent.timestamp,
+            },
+            ...prev,
+          ];
+        });
+      } catch {
+        // Web Crypto 미지원 환경(비 insecure context)에서는 지식 DB 시드를 건너뛴다.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // [F07] 인증 상태 — 세션은 서버 HttpOnly 쿠키로만 관리되고, 프론트는 표시용
   // 사용자 정보(이메일/역할/테넌트)만 보관한다. DEMO_MODE에서는 게이트를 건너뛴다.
@@ -619,12 +669,36 @@ export default function App() {
     });
   };
 
+  /**
+   * [P0] 자산 중요도(M_asset) 변경의 단일 진입점.
+   * assetWeights(이벤트 강화 경로)와 assetCriticality(위험도 엔진 경로) 두 스토어를
+   * 동시에 갱신해 하나의 슬라이더 변경이 사이드바·위험도 점수 양쪽에 즉시 반영된다.
+   */
+  const applyAssetCriticality = (assetId: string, value: number) => {
+    const clamped = parseAssetCriticality(value);
+    const before = assetCriticality[assetId] ?? assetWeights[assetId];
+    setAssetWeights((p) => ({ ...p, [assetId]: clampAssetWeight(clamped) }));
+    setAssetCriticality((p) => ({ ...p, [assetId]: clamped }));
+    if (before !== undefined && Math.abs(before - clamped) > 0.001) {
+      addAudit('ASSET_CRITICALITY_UPDATE', assetId, before.toFixed(2), clamped.toFixed(2));
+    }
+  };
+
   const handleUpdateAssetWeight = (assetId: string, weight: number) => {
-    setAssetWeights((prev) => ({ ...prev, [assetId]: clampAssetWeight(weight) }));
+    applyAssetCriticality(assetId, weight);
   };
 
   const handleSetLabel = (eventId: string, status: LabelStatus) => {
+    const before = labelOverrides[eventId] ?? '미분류';
     setLabelOverrides((prev) => ({ ...prev, [eventId]: status }));
+    if (before !== status) {
+      addAudit(
+        status === 'GOLD' ? 'GOLD_LABEL' : status === 'BENIGN' ? 'BENIGN_LABEL' : 'LABEL_CHANGE',
+        eventId,
+        before,
+        status
+      );
+    }
   };
 
   const handlePromoteGold = async (eventId: string) => {
@@ -657,6 +731,13 @@ export default function App() {
     };
     setKbRecords((prev) => [record, ...prev]);
     setLabelOverrides((prev) => ({ ...prev, [eventId]: 'GOLD' }));
+    addAudit(
+      'GOLD_LABEL',
+      eventId,
+      labelOverrides[eventId] ?? '미분류',
+      'GOLD'
+    );
+    addAudit('KNOWLEDGE_DB_INGEST', eventId, `지식 DB ${kbRecords.length}건`, `${assetName} 페이로드 적재`);
     setToast({
       type: 'success',
       message: `${eventId}을 Gold로 확정하고 지식 DB에 적재했습니다. (${assetName})`,
@@ -734,8 +815,8 @@ export default function App() {
       ? buildRiskExplanation(target, new Date(), {
           halfLifeHours: riskConfig.halfLifeHours,
           baseScores: riskConfig.baseScores,
-          assetClampMin: 0.8,
-          assetClampMax: 1.5,
+          assetClampMin: ASSET_CRITICALITY_MIN,
+          assetClampMax: ASSET_CRITICALITY_MAX,
           assetCriticality,
         })
       : null;
@@ -806,12 +887,8 @@ export default function App() {
   };
 
   const updateAssetCriticality = (assetId: string, value: number) => {
-    const clamped = parseAssetCriticality(value);
-    const before = assetCriticality[assetId];
-    setAssetCriticality((p) => ({ ...p, [assetId]: clamped }));
-    if (before !== clamped) {
-      addAudit('ASSET_CRITICALITY_UPDATE', assetId, String(before ?? '-'), clamped.toFixed(2));
-    }
+    // [P0] applyAssetCriticality로 위임 — assetWeights/assetCriticality 스토어 동기화 유지.
+    applyAssetCriticality(assetId, value);
   };
 
   const secopsValue: SecOpsState = useMemo(
@@ -1253,7 +1330,12 @@ export default function App() {
             </div>
 
             <div className="p-4 space-y-1">
-              <div className="text-xs text-slate-500 dark:text-slate-400">실시간 최고 킬체인 위협 점수</div>
+              <div
+                className="cursor-help text-xs text-slate-500 dark:text-slate-400"
+                title="Kill Chain 분석 화면 기준: 현재 조회 기간 내 최대 compositeScore를 가진 위협 이벤트 점수입니다. Organizations Risk Score(0~100)와 독립적이며, 자산 가중·공격 빈도·시간 감쇠가 반영된 조직 전체 지수와는 다른 값입니다."
+              >
+                실시간 최고 킬체인 위협 점수 ⓘ
+              </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {metrics.maxChainScore}
@@ -1261,7 +1343,12 @@ export default function App() {
                 <span className="text-xs font-mono text-slate-500 dark:text-slate-400">/ 100</span>
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                탐지 빈도 × 자산 중요도 가중치 반영
+                <span
+                  className="cursor-help"
+                  title="Kill Chain 화면의 위협 최대 compositeScore. Organizations Risk Score(0~100)와 독립입니다."
+                >
+                  킬체인 최대 compositeScore · Organizations Risk Score와 무관
+                </span>
               </div>
             </div>
 

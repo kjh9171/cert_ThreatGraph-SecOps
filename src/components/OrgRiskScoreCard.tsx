@@ -208,11 +208,20 @@ export const OrgRiskScoreCard: React.FC<OrgRiskScoreCardProps> = ({
       </div>
 
       {result.eventCount === 0 && (
-        <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
           {result.totalEventCount > 0
             ? `${formatWindowLabel(result)}에 탐지된 이벤트가 없습니다. 전체 ${result.totalEventCount}건은 기간 필터 또는 시간 감쇠(반감기 6시간)로 반영에서 제외되었습니다.`
             : '선택한 기간에 탐지된 이벤트가 없습니다. 로그를 업로드하면 위험도가 자동 산출됩니다.'}
-        </p>
+          {result.totalEventCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setWindowHours(null)}
+              className="ml-2 rounded-md border border-blue-300 px-2 py-0.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/60"
+            >
+              전체 기간으로 보기
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

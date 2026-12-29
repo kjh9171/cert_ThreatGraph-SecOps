@@ -101,7 +101,7 @@ const TEMPLATES: AttackTemplate[] = [
     assetId: 'asset-eks-worker',
     severityRange: [8.8, 9.7],
     confidenceRange: [86, 97],
-    matchedBy: ['Sigma + LLM', 'Gemini LLM Classifier'],
+    matchedBy: ['Sigma + LLM', 'LLM Classifier'],
     payloads: [
       'verb=create objectRef.resource=pods subresource=exec user=system:serviceaccount:prod:deploy-sa cmd="nsenter --target 1 --mount --pid"',
       'type=CONFIG_CHANGE msg=audit(1796599001): res=yes --privileged=true cap_add=SYS_ADMIN user=deployer',
@@ -240,7 +240,7 @@ const TEMPLATES: AttackTemplate[] = [
     assetId: 'asset-core-switch',
     severityRange: [6.5, 8.6],
     confidenceRange: [72, 91],
-    matchedBy: ['Sigma Rule', 'Gemini LLM Classifier'],
+    matchedBy: ['Sigma Rule', 'LLM Classifier'],
     payloads: [
       'flow direction=out bytes_out=48213 dst_port=443 tls.sni=c2-cdn.evil-network.net proto=HTTPS',
       'dns query=a1b2c3d4.dga-gateway.top type=TXT response_bytes=512 src=10.20.4.15',

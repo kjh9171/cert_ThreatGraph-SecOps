@@ -1367,7 +1367,7 @@ ${logDataBlock}
               : 'Sigma + LLM'
             : usedFallback
               ? 'Local Heuristic'
-              : 'Gemini LLM Classifier';
+              : 'LLM Classifier';
 
         let resolvedTimestamp = item.inferred.extractedTimestamp;
         if (!resolvedTimestamp) {

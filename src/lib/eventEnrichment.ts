@@ -6,6 +6,7 @@ import type {
   LabelStatus,
 } from '../types/security';
 import { maskSensitive } from './kbEngine';
+import { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN } from './validation';
 
 const KNOWN_PORTS = new Set([22, 53, 80, 389, 443, 445, 3000, 5432, 6443, 8080, 8443, 10250]);
 
@@ -18,6 +19,15 @@ const FALLBACK_ASSET: AssetConfig = {
   techStack: [],
   ownerTeam: 'Unassigned',
 };
+
+/** [P0] 출발지 IP가 비어 있는 이벤트의 표시 문자열 — 전 화면 srcIp 렌더링 통일. */
+export const UNKNOWN_SRC_IP_LABEL = 'Unknown (미식별)';
+
+/** 빈/공백 srcIp를 `Unknown (미식별)`로 정규화한다. */
+export function displaySrcIp(value: string | null | undefined): string {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : UNKNOWN_SRC_IP_LABEL;
+}
 
 export function deriveLabelStatus(event: AnalyzedEvent): LabelStatus {
   if (event.suppressedAsNoise) return 'BENIGN';
@@ -58,12 +68,17 @@ export function toEnrichedEvent(
   labelOverrides: Record<string, LabelStatus>
 ): EnrichedSecurityEvent {
   const asset = assets.find((item) => item.assetId === event.assetId) ?? assets[0] ?? FALLBACK_ASSET;
-  const assetWeight = Math.max(1, Math.min(2, asset.criticalityWeight));
+  // [P0] 전역 상수(0.8~1.5)로 클램프 — 기존 1~2 클램프는 0.8 시드 가중치를
+  // 1로 밀어 올려 데이터 무결성을 훼손하던 버그를 수정한다.
+  const assetWeight = Math.max(
+    ASSET_CRITICALITY_MIN,
+    Math.min(ASSET_CRITICALITY_MAX, asset.criticalityWeight)
+  );
   return {
     id: event.id,
     timestamp: event.timestamp,
     sourceType: event.sourceType,
-    srcIp: event.sourceIp,
+    srcIp: displaySrcIp(event.sourceIp),
     dstAsset: asset,
     dstPort: inferDstPort(event, asset),
     attackType: attackTypeOf(event),

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Database, FileJson, GitBranch, Search, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ArrowRight, Database, FileJson, GitBranch, Search, Sparkles, CheckCircle2, AlertCircle, Copy } from 'lucide-react';
 import {
   ATTACK_TACTICS,
   CAPEC_PATTERNS,
@@ -32,6 +32,8 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
   const defaultStixString = useMemo(() => JSON.stringify(generateSampleStixBundle(), null, 2), []);
   const [stixInput, setStixInput] = useState<string>(defaultStixString);
   const [parsedStix, setParsedStix] = useState<ParsedStixSummary>(() => parseStixBundle(defaultStixString));
+  // [P1] 시큐어 코드 예시 클립보드 복사 피드백 상태
+  const [codeCopied, setCodeCopied] = useState(false);
 
   const filteredTechniques = useMemo(() => {
     return techniques.filter((t) => {
@@ -66,6 +68,19 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
   const handleResetStix = () => {
     setStixInput(defaultStixString);
     setParsedStix(parseStixBundle(defaultStixString));
+  };
+
+  // [P1] 권장 보안 구현 예시(시큐어 코드)를 클립보드에 복사한다.
+  const handleCopySecureCode = async () => {
+    const code = linkedCwes[0]?.codeExampleFix;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCodeCopied(true);
+      setTimeout(() => setCodeCopied(false), 1600);
+    } catch {
+      // 클립보드 권한이 없는 환경에서는 복사 피드백만 생략한다.
+    }
   };
 
   return (
@@ -215,7 +230,7 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
                     >
                       <Sparkles className="w-3 h-3" />
-                      <span>{inferringId === selectedTech.id ? '추론 중...' : 'Gemini 추론 보완'}</span>
+                      <span>{inferringId === selectedTech.id ? '추론 중...' : '로컬 LLM 추론 보완'}</span>
                     </button>
                   </div>
                 ) : (
@@ -316,10 +331,21 @@ export const OntologyExplorer: React.FC<OntologyExplorerProps> = ({
                 )}
                 {linkedCwes[0] && (
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                      권장 보안 구현 예시
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        권장 보안 구현 예시
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopySecureCode}
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                        aria-label="시큐어 코드 예시 복사"
+                      >
+                        {codeCopied ? <CheckCircle2 className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        {codeCopied ? '복사됨' : '복사'}
+                      </button>
                     </div>
-                    <pre className="text-xs font-mono bg-slate-900 text-slate-100 p-2 rounded overflow-x-auto">
+                    <pre className="max-h-64 text-xs font-mono bg-slate-900 text-slate-100 p-2 rounded overflow-auto">
                       {linkedCwes[0].codeExampleFix}
                     </pre>
                   </div>

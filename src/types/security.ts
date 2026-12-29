@@ -152,7 +152,7 @@ export interface AnalyzedEvent {
   tacticId: string;
   capecId: string;
   cweId: string;
-  matchedBy: 'Sigma Rule' | 'Gemini LLM Classifier' | 'Sigma + LLM' | 'Local Heuristic';
+  matchedBy: 'Sigma Rule' | 'LLM Classifier' | 'Sigma + LLM' | 'Local Heuristic';
   sigmaRuleId?: string;
   confidence: number;
   baseSeverityScore: number; // 1-10
@@ -271,7 +271,7 @@ export interface AssetConfig {
   assetId: string;
   name: string;
   tier: MonitoredAsset['tier'];
-  criticalityWeight: number; // 1.00 ~ 2.00
+  criticalityWeight: number; // M_asset: 0.80 ~ 1.50 (전역 상수 ASSET_CRITICALITY_MIN/MAX)
   ports: number[];
   techStack: string[];
   ownerTeam: string;

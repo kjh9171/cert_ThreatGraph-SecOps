@@ -21,6 +21,7 @@ import {
   REALTIME_STREAM_SAMPLES,
   SIGMA_RULES,
 } from '../data/knowledgeBase';
+import { displaySrcIp } from '../lib/eventEnrichment';
 import type {
   AnalyzedEvent,
   DeviceCategory,
@@ -553,7 +554,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                     <span>실시간 이기종 장비 Syslog / CEF / NetFlow / Audit 스트림 수집</span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    방화벽, 스위치, PostgreSQL, Splunk SIEM, Nginx에서 발생하는 실시간 이벤트를 자동 수집해 Sigma + Gemini로 태깅합니다.
+                    방화벽, 스위치, PostgreSQL, Splunk SIEM, Nginx에서 발생하는 실시간 이벤트를 자동 수집해 Sigma + 로컬 LLM로 태깅합니다.
                   </p>
                 </div>
 
@@ -806,7 +807,7 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                           {evt.targetAssetName ?? evt.assetId}
                         </div>
                         <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                          {evt.sourceIp}
+                          {displaySrcIp(evt.sourceIp)}
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">

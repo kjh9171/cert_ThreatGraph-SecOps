@@ -2,7 +2,13 @@
  * 입력값 검증/클램핑 헬퍼 (zod 스키마를 대체하는 의존성 없는 검증 계층).
  * 모든 외부 입력(쿼리 파라미터·설정값)은 경계에서 이 함수들로 정규화한다.
  */
-import { clamp } from './riskScore';
+import { clamp, ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN } from './riskScore';
+
+/**
+ * [P0] M_asset 전역 상수는 riskScore.ts(의존성 그래프 루트)가 단일 소스다.
+ * 기존 import 경로 호환을 위해 validation.ts에서 re-export한다.
+ */
+export { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN, ASSET_CRITICALITY_STEP } from './riskScore';
 
 export function parseHours(value: unknown, fallback = 24): number {
   const n = Number(value);
@@ -32,11 +38,11 @@ export function parseKillChainWindowMinutes(value: unknown, fallback = 30): numb
   return Math.round(clamp(n, 1, 240));
 }
 
-/** 자산 중요도는 명세상 0.8 ~ 1.5 구간으로 클램핑 */
+/** 자산 중요도는 명세상 0.8 ~ 1.5 구간으로 클램핑 (전역 상수 참조) */
 export function parseAssetCriticality(value: unknown, fallback = 1): number {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
-  return Math.round(clamp(n, 0.8, 1.5) * 100) / 100;
+  return Math.round(clamp(n, ASSET_CRITICALITY_MIN, ASSET_CRITICALITY_MAX) * 100) / 100;
 }
 
 export function parseBaseScore(value: unknown, fallback: number): number {

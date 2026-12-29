@@ -24,6 +24,11 @@ import {
   toGoldJsonl,
 } from '../lib/kbEngine';
 import { enrichEvents, labelBadgeClass } from '../lib/eventEnrichment';
+import {
+  ASSET_CRITICALITY_MAX,
+  ASSET_CRITICALITY_MIN,
+  ASSET_CRITICALITY_STEP,
+} from '../lib/validation';
 
 interface DataLabelingKBViewProps {
   events: AnalyzedEvent[];
@@ -155,7 +160,7 @@ export const DataLabelingKBView: React.FC<DataLabelingKBViewProps> = ({
               자산 중요도 가중치
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              1.00x ~ 2.00x · 변경 즉시 이벤트 위험도와 사이드바 가중치가 동기화됩니다.
+              {ASSET_CRITICALITY_MIN.toFixed(2)}x ~ {ASSET_CRITICALITY_MAX.toFixed(2)}x · 변경 즉시 이벤트 위험도와 사이드바 가중치가 동기화됩니다.
             </p>
           </div>
         </div>
@@ -180,17 +185,17 @@ export const DataLabelingKBView: React.FC<DataLabelingKBViewProps> = ({
               </div>
               <input
                 type="range"
-                min={1}
-                max={2}
-                step={0.05}
+                min={ASSET_CRITICALITY_MIN}
+                max={ASSET_CRITICALITY_MAX}
+                step={ASSET_CRITICALITY_STEP}
                 value={asset.criticalityWeight}
                 onChange={(event) => onUpdateAssetWeight(asset.assetId, Number(event.target.value))}
                 className="mt-3 w-full accent-blue-600"
                 aria-label={`${asset.name} 중요도 가중치`}
               />
               <div className="mt-1 flex justify-between text-xs text-slate-400">
-                <span>1.00x</span>
-                <span>2.00x</span>
+                <span>{ASSET_CRITICALITY_MIN.toFixed(2)}x</span>
+                <span>{ASSET_CRITICALITY_MAX.toFixed(2)}x</span>
               </div>
             </div>
           ))}

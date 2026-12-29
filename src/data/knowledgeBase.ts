@@ -1169,7 +1169,8 @@ export const MONITORED_ASSETS: MonitoredAsset[] = [
     id: 'asset-dev-sandbox',
     name: 'dev-staging-web',
     tier: 'Dev/Staging',
-    criticalityWeight: 0.7,
+    // [P0] 전역 M_asset 하한(0.8)에 맞춘 시드값 — 0.7은 클램프에서 잘려 불일치를 유발한다.
+    criticalityWeight: 0.8,
     techStack: ['React', 'Express', 'Redis'],
     ownerTeam: 'Frontend',
   },

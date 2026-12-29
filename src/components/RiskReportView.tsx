@@ -88,8 +88,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
       ? {
           halfLifeHours: engine.halfLifeHours,
           baseScores: engine.baseScores,
-          assetClampMin: 0.8,
-          assetClampMax: 1.5,
+          // assetClampMin/Max는 riskScore.ts 전역 상수(0.8~1.5)가 기본값으로 적용된다.
           assetCriticality: engine.assetCriticality,
         }
       : undefined;
@@ -99,8 +98,6 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
       saturationK: engine?.saturationK ?? DEFAULT_SATURATION_K,
       halfLifeHours: engine?.halfLifeHours,
       baseScores: engine?.baseScores,
-      assetClampMin: specOptions?.assetClampMin,
-      assetClampMax: specOptions?.assetClampMax,
       assetCriticality: engine?.assetCriticality,
     });
 
@@ -461,23 +458,36 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="border-b-2 border-slate-900 text-left">
-                  <th className="py-1 pr-2 font-bold">규칙</th>
+                  <th className="whitespace-nowrap py-1 pr-2 font-bold">규칙</th>
                   <th className="py-1 pr-2 font-bold">제목</th>
-                  <th className="py-1 pr-2 font-bold">저작자</th>
-                  <th className="py-1 pr-2 font-bold">라이선스</th>
-                  <th className="py-1 font-bold">출처</th>
+                  <th className="whitespace-nowrap py-1 pr-2 font-bold">저작자</th>
+                  <th className="whitespace-nowrap py-1 pr-2 font-bold">라이선스</th>
+                  <th className="whitespace-nowrap py-1 font-bold">출처</th>
                 </tr>
               </thead>
               <tbody>
-                {usedSigmaRules.map((rule) => (
-                  <tr key={rule.id} className="border-b border-slate-300 align-top">
-                    <td className="py-1 pr-2 font-mono">{rule.id}</td>
-                    <td className="py-1 pr-2">{rule.title}</td>
-                    <td className="py-1 pr-2">{rule.author}</td>
-                    <td className="py-1 pr-2">{rule.license}</td>
-                    <td className="py-1 break-all">{rule.source}</td>
-                  </tr>
-                ))}
+                {usedSigmaRules.map((rule) => {
+                  // [P1] 출처 URL에서 저장소명을 추출해 배지 라벨로 사용(전체 URL break-all 대체).
+                  const repoName = rule.source.split('/').filter(Boolean).pop() ?? rule.source;
+                  return (
+                    <tr key={rule.id} className="border-b border-slate-300 align-top">
+                      <td className="whitespace-nowrap py-1 pr-2 font-mono">{rule.id}</td>
+                      <td className="py-1 pr-2">{rule.title}</td>
+                      <td className="whitespace-nowrap py-1 pr-2">{rule.author}</td>
+                      <td className="whitespace-nowrap py-1 pr-2 font-mono">{rule.license}</td>
+                      <td className="py-1">
+                        <a
+                          href={rule.source}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-800 no-underline hover:bg-slate-200"
+                        >
+                          GitHub · {repoName} ↗
+                        </a>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

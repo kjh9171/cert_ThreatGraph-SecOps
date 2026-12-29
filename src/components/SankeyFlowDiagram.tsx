@@ -23,6 +23,12 @@ const COL_X = [8, 330, 652];
 const NODE_W = 196;
 const HEIGHT = 300;
 const GAP = 10;
+/**
+ * [P1] 흐름이 드문 경우(컬럼 노드 ≤ 3개) 노드 최대 높이 캡.
+ * 1~3개의 노드가 300px 전체를 혼자 차지하는 비대칭 렌더링을 방지한다.
+ */
+const SPARSE_NODE_LIMIT = 3;
+const MAX_NODE_HEIGHT_SPARSE = 72;
 const PALETTE = ['#dc2626', '#ea580c', '#d97706', '#2563eb', '#7c3aed', '#0891b2', '#64748b'];
 
 interface NodeLayout {
@@ -35,11 +41,18 @@ interface NodeLayout {
 
 function layoutColumn(items: Array<{ key: string; label: string; total: number }>): NodeLayout[] {
   const totalSum = items.reduce((s, i) => s + i.total, 0);
+  const sparse = items.length > 0 && items.length <= SPARSE_NODE_LIMIT;
   const available = HEIGHT - GAP * Math.max(0, items.length - 1);
   const unit = totalSum > 0 ? available / totalSum : 0;
-  let y = 0;
-  return items.map((item) => {
+  const heights = items.map((item) => {
     const h = Math.max(8, item.total * unit);
+    return sparse ? Math.min(h, MAX_NODE_HEIGHT_SPARSE) : h;
+  });
+  // 드문 컬럼은 스택을 세로 중앙 정렬해 노드가 상단에 치우치지 않게 한다.
+  const stackHeight = heights.reduce((s, h) => s + h, 0) + GAP * Math.max(0, heights.length - 1);
+  let y = sparse ? Math.max(0, (HEIGHT - stackHeight) / 2) : 0;
+  return items.map((item, index) => {
+    const h = heights[index];
     const node = { ...item, y, h };
     y += h + GAP;
     return node;

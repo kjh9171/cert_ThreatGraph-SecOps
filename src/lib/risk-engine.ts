@@ -19,6 +19,7 @@ import {
   type EventRiskBreakdown,
   type OrgRiskScoreResult,
 } from './riskScore';
+import { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN } from './validation';
 
 export { ATTACK_BASE_SCORES };
 export type { EventRiskBreakdown, OrgRiskScoreResult };
@@ -68,8 +69,8 @@ export function specEventRisk(
   return computeEventRisk(event, ctx.now ?? new Date(), {
     halfLifeHours: ctx.config.halfLifeHours,
     baseScores: ctx.config.baseScores,
-    assetClampMin: 0.8,
-    assetClampMax: 1.5,
+    assetClampMin: ASSET_CRITICALITY_MIN,
+    assetClampMax: ASSET_CRITICALITY_MAX,
     assetCriticality: ctx.assetCriticality,
   });
 }
@@ -85,8 +86,8 @@ export function specOrgRiskScore(
     saturationK: ctx.config.saturationK,
     halfLifeHours: ctx.config.halfLifeHours,
     baseScores: ctx.config.baseScores,
-    assetClampMin: 0.8,
-    assetClampMax: 1.5,
+    assetClampMin: ASSET_CRITICALITY_MIN,
+    assetClampMax: ASSET_CRITICALITY_MAX,
     assetCriticality: ctx.assetCriticality,
     excludeBenign: true,
     excludedIds: excludedIdsOf(ctx.overrides),

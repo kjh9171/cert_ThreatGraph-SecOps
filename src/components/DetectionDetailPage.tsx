@@ -40,8 +40,7 @@ export const DetectionDetailPage: React.FC<Props> = ({ event, override, riskCtx,
         ? buildRiskExplanation(event, riskCtx.now ?? new Date(), {
             halfLifeHours: riskCtx.config.halfLifeHours,
             baseScores: riskCtx.config.baseScores,
-            assetClampMin: 0.8,
-            assetClampMax: 1.5,
+            // assetClampMin/Max는 riskScore.ts 전역 상수(0.8~1.5)가 기본값으로 적용된다.
             assetCriticality: riskCtx.assetCriticality,
           })
         : null,

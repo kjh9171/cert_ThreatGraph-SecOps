@@ -10,7 +10,7 @@
  *   - S_attack : baseSeverity(1~10) × 2.5  → 2.5~25.0 (설계 상한 25와 정합)
  *   - C_model  : confidence(0~100) / 100
  *   - M_status : HTTP 응답코드 계수 (2xx 1.3 / 5xx 1.2 / 3xx 1.0 / 401·403 0.6 / 404 0.4)
- *   - M_asset  : 자산 중요도 가중치 1.00~2.00 (기존 DataLabeling 가중치 체계 그대로 사용)
+ *   - M_asset  : 자산 중요도 가중치 0.80~1.50 (전역 상수 ASSET_CRITICALITY_MIN/MAX)
  *   - 시간 감쇠 : 반감기 6시간 (λ = ln2 / 6)
  *
  * 조직 전체 위험도(0~100):
@@ -27,6 +27,15 @@ export const DEFAULT_SATURATION_K = 120;
 export const MAX_BASE_SEVERITY = 10;
 /** baseSeverity(1~10)를 설계의 S_attack(최대 25) 스케일로 환산하는 배율. */
 export const BASE_SCORE_SCALE = 2.5;
+
+/**
+ * [P0] 자산 중요도(M_asset) 전역 상수 — 명세 MIN=0.8 / MAX=1.5 / STEP=0.05.
+ * riskScore.ts는 의존성 그래프 루트이므로 단일 소스가 되고,
+ * validation.ts가 이를 re-export해 기존 import 경로를 유지한다.
+ */
+export const ASSET_CRITICALITY_MIN = 0.8;
+export const ASSET_CRITICALITY_MAX = 1.5;
+export const ASSET_CRITICALITY_STEP = 0.05;
 
 export type RiskLevel = 'SAFE' | 'CAUTION' | 'WARNING' | 'CRITICAL';
 
@@ -127,7 +136,7 @@ export interface EventRiskBreakdown {
   confidence: number;
   statusCode: number | null;
   statusMultiplier: number;
-  /** M_asset: 1.0 ~ 2.0 (기존 자산 가중치 체계) */
+  /** M_asset: 0.8 ~ 1.5 (전역 상수 ASSET_CRITICALITY_MIN/MAX) */
   assetMultiplier: number;
   hoursElapsed: number;
   timeDecay: number;
@@ -200,8 +209,8 @@ export function computeEventRisk(
     options.assetCriticality?.[event.dstAsset.assetId] ?? event.assetWeight;
   const assetMultiplier = clamp(
     rawAsset,
-    options.assetClampMin ?? 1,
-    options.assetClampMax ?? 2
+    options.assetClampMin ?? ASSET_CRITICALITY_MIN,
+    options.assetClampMax ?? ASSET_CRITICALITY_MAX
   );
   const lambda =
     Math.LN2 / Math.max(0.1, options.halfLifeHours ?? RISK_HALF_LIFE_HOURS);
@@ -275,8 +284,8 @@ export function computeIngestionEventScore(
   const statusMultiplier = getStatusMultiplier(statusCode);
   const assetMultiplier = clamp(
     input.assetMultiplier ?? 1.0,
-    options.assetClampMin ?? 1,
-    options.assetClampMax ?? 2
+    options.assetClampMin ?? ASSET_CRITICALITY_MIN,
+    options.assetClampMax ?? ASSET_CRITICALITY_MAX
   );
   return Math.round(baseScore * confidence * statusMultiplier * assetMultiplier * 10) / 10;
 }

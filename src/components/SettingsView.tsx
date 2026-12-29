@@ -14,7 +14,7 @@ import { DEFAULT_RISK_ENGINE_CONFIG } from '../types/security';
 import { specOrgRiskScore } from '../lib/risk-engine';
 import { resolveRiskLevel, RISK_LEVEL_META } from '../lib/riskScore';
 import { downloadCsv } from '../lib/secops-api';
-import { parseAssetCriticality, parseBaseScore, parseHalfLifeHours, parseKillChainWindowMinutes, parseSaturationK } from '../lib/validation';
+import { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN, ASSET_CRITICALITY_STEP, parseAssetCriticality, parseBaseScore, parseHalfLifeHours, parseKillChainWindowMinutes, parseSaturationK } from '../lib/validation';
 import { secopsFetch, SecOpsApiError } from '../lib/api-client';
 import { Card, EmptyState } from './SecOpsShared';
 
@@ -348,10 +348,10 @@ export const SettingsView: React.FC<Props> = (props) => {
                     <div key={a.assetId} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-800">
                       <span className="min-w-[180px] flex-1 text-sm font-medium">{a.name}</span>
                       <span className="font-mono text-xs text-slate-400">{a.ports.join(', ')}</span>
-                      <input type="range" min={0.8} max={1.5} step={0.05} value={val}
+                      <input type="range" min={ASSET_CRITICALITY_MIN} max={ASSET_CRITICALITY_MAX} step={ASSET_CRITICALITY_STEP} value={val}
                         onChange={(e) => setAssetDraft((d) => ({ ...d, [a.assetId]: parseAssetCriticality(Number(e.target.value)) }))}
                         className="w-40 accent-blue-600" aria-label={`${a.name} 중요도`} />
-                      <input type="number" min={0.8} max={1.5} step={0.05} value={val}
+                      <input type="number" min={ASSET_CRITICALITY_MIN} max={ASSET_CRITICALITY_MAX} step={ASSET_CRITICALITY_STEP} value={val}
                         onChange={(e) => setAssetDraft((d) => ({ ...d, [a.assetId]: parseAssetCriticality(Number(e.target.value)) }))}
                         className={inputCls + ' w-20 tabular-nums'} aria-label={`${a.name} 중요도 수치`} />
                     </div>

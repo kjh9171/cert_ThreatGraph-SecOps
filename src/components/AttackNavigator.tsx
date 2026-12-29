@@ -299,24 +299,26 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* [F12] 390px 모바일: 모드 전환 세그먼트 버튼 3개가 shrink-0이라 합친 폭이
-                뷰포트(342px 콘텐츠 폭)를 넘는다. flex-wrap으로 좁은 화면에서 2행 배치. */}
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+            {/* [F12+P1] 390px 모바일 대응: 모드 전환 세그먼트는 flex-wrap + gap-1.5,
+                라벨은 짧게 축약하고 전체 설명은 title 툴팁으로 제공한다. */}
+            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={() => setLayerMode('detections')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                title="이기종 로그 탐지 히트맵"
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   layerMode === 'detections'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                이기종 로그 탐지 히트맵
+                탐지 히트맵
               </button>
               <button
                 type="button"
                 onClick={() => setLayerMode('threat-model')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                title="위협 모델 노출도"
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   layerMode === 'threat-model'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -327,13 +329,14 @@ export const AttackNavigator: React.FC<AttackNavigatorProps> = ({
               <button
                 type="button"
                 onClick={() => setLayerMode('mapping-coverage')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                title="CAPEC 매핑 공백 분석"
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   layerMode === 'mapping-coverage'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                CAPEC 매핑 공백 분석
+                매핑 공백
               </button>
             </div>
 
