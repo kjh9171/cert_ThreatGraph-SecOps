@@ -231,94 +231,111 @@ interface LineClassification {
  * 이제 공격 규칙을 먼저 평가하고, 정상 판정은 공격 시그니처가 전혀 없는
  * 순수 헬스체크/정적 경로(쿼리스트링 없음)에만 최소한으로 적용한다.
  */
+export interface HeuristicAttackRule {
+  pattern: RegExp;
+  attackId: string;
+  tacticId: string;
+  capecId: string;
+  cweId: string;
+  confidence: number;
+  baseSeverityScore: number;
+  reasoningKo: string;
+}
+
+/**
+ * [단일 소스] 휴리스틱 공격 시그니처 규칙표 — 모듈 레벨로 노출한다.
+ * 정답셋 생성기(scripts/generate_ground_truth.ts)와 회귀 테스트(tests/ground-truth.test.ts)가
+ * 같은 패턴표를 읽어 엔진 판정을 사전 예측한다(패턴 사중본 금지).
+ */
+export const HEURISTIC_ATTACK_RULES: HeuristicAttackRule[] = [
+  {
+    pattern: /union\s+select|or\s+['"]?1['"]?\s*=\s*['"]?1|sleep\s*\(|benchmark\s*\(/i,
+    attackId: 'T1190',
+    tacticId: 'TA0001',
+    capecId: 'CAPEC-66',
+    cweId: 'CWE-89',
+    confidence: 88,
+    baseSeverityScore: 8.5,
+    reasoningKo: 'SQL 삽입 시그니처(UNION SELECT/OR 1=1/시간 지연)가 탐지되어 공개 웹 취약점 악용으로 분류됨.',
+  },
+  {
+    pattern: /<script|onerror\s*=|onload\s*=|javascript:/i,
+    attackId: 'T1059.007',
+    tacticId: 'TA0002',
+    capecId: 'CAPEC-63',
+    cweId: 'CWE-79',
+    confidence: 82,
+    baseSeverityScore: 6.5,
+    reasoningKo: '스크립트/이벤트 핸들러 페이로드가 탐지되어 교차 사이트 스크립팅으로 분류됨.',
+  },
+  {
+    pattern: /(?:\.\.\/){2,}|etc\/passwd|etc\/shadow/i,
+    attackId: 'T1083',
+    tacticId: 'TA0007',
+    capecId: 'CAPEC-126',
+    cweId: 'CWE-22',
+    confidence: 85,
+    baseSeverityScore: 7.0,
+    reasoningKo: '상위 디렉터리 탈출/민감 파일 경로가 탐지되어 경로 순회로 분류됨.',
+  },
+  {
+    // [F04 수정] SSRF: 내부 IP/호스트명 문자열 단독은 공격 근거가 되지 않는다.
+    // 기존 규칙은 `localhost`, `127.0.0.1` 문자열만으로도 SSRF로 분류했기 때문에
+    // "ERROR db connect 127.0.0.1:5432 timeout" 같은 정상 DB 오류 로그가
+    // 오탐으로 공격 분류된 사례가 있었다. 이제 다음 경우에만 SSRF로 분류한다:
+    // 1) 클라우드 메타데이터 엔드포인트(169.254.169.254, metadata.google.internal,
+    //    EC2 IMDS latest/meta-data 경로) 직접 접근
+    // 2) gopher:// 등 위험 프로토콜 스킴 사용
+    // 3) URL 파라미터 컨텍스트에서 내부 호스트(localhost/127.0.0.1/[::1]/0.0.0.0)
+    //    가 참조된 경우
+    // [위험 저감] 파라미터 이름 허용목록을 확장한다. 커스텀 이름(next/continue/
+    // target_url 등)으로 내부 호스트가 지목되는 변형을 놓치지 않도록
+    // commonly-used 파라미터 별칭을 함께 검사하되, 파라미터 키가 실제로
+    // 내부 호스트를 "값으로" 가질 때만 오탐 없이 탐지한다.
+    pattern:
+      /169\.254\.169\.254|metadata\.google\.internal|latest\/meta-data|gopher:\/\/|(?:[?&;]\s*|\b(?:redirect_uri|redirect_url|redirect_to|redirect|returnUrl|return_url|returnTo|return_to|next|continue|goto|destination|dest|target|target_url|source_url|src_url|callback|callback_url|webhook|webhook_url|url|uri|src|href|image|img|icon|feed|proxy|fetch|load|site|page|view|folder|window|manifest|file|document|path|endpoint|api|api_url)\b\s*[=:]\s*)['"]?(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d{1,5})?(?=[\s'"&;,)\/]|$)/i,
+    attackId: 'T1190',
+    tacticId: 'TA0001',
+    capecId: 'CAPEC-664',
+    cweId: 'CWE-918',
+    confidence: 88,
+    baseSeverityScore: 8.0,
+    reasoningKo: '내부/메타데이터 엔드포인트 접근이 탐지되어 서버측 요청 위조(SSRF)로 분류됨.',
+  },
+  {
+    pattern: /;\s*(curl|wget|sh|bash)|\|\s*sh\b|\$\(/i,
+    attackId: 'T1059',
+    tacticId: 'TA0002',
+    capecId: 'CAPEC-88',
+    cweId: 'CWE-78',
+    confidence: 90,
+    baseSeverityScore: 9.0,
+    reasoningKo: '셸 파이프/명령 치환 패턴이 탐지되어 OS 명령 주입으로 분류됨.',
+  },
+  {
+    pattern: /failed password|authentication failure|invalid user/i,
+    attackId: 'T1110',
+    tacticId: 'TA0006',
+    capecId: 'CAPEC-49',
+    cweId: 'CWE-307',
+    confidence: 80,
+    baseSeverityScore: 6.5,
+    reasoningKo: '반복 인증 실패 로그가 탐지되어 무차별 대입 공격으로 분류됨.',
+  },
+  {
+    pattern: /nmap|masscan|port\s*scan|connection refused/i,
+    attackId: 'T1046',
+    tacticId: 'TA0007',
+    capecId: 'CAPEC-300',
+    cweId: 'CWE-200',
+    confidence: 70,
+    baseSeverityScore: 5.0,
+    reasoningKo: '스캐너/연결 거부 패턴이 탐지되어 네트워크 서비스 탐색으로 분류됨.',
+  },
+];
+
 function heuristicClassify(line: string, lineIndex: number): LineClassification {
-  const rules: Array<Omit<LineClassification, 'lineIndex' | 'isBlockedOrSingleScan'> & { pattern: RegExp }> = [
-    {
-      pattern: /union\s+select|or\s+['"]?1['"]?\s*=\s*['"]?1|sleep\s*\(|benchmark\s*\(/i,
-      attackId: 'T1190',
-      tacticId: 'TA0001',
-      capecId: 'CAPEC-66',
-      cweId: 'CWE-89',
-      confidence: 88,
-      baseSeverityScore: 8.5,
-      reasoningKo: 'SQL 삽입 시그니처(UNION SELECT/OR 1=1/시간 지연)가 탐지되어 공개 웹 취약점 악용으로 분류됨.',
-    },
-    {
-      pattern: /<script|onerror\s*=|onload\s*=|javascript:/i,
-      attackId: 'T1059.007',
-      tacticId: 'TA0002',
-      capecId: 'CAPEC-63',
-      cweId: 'CWE-79',
-      confidence: 82,
-      baseSeverityScore: 6.5,
-      reasoningKo: '스크립트/이벤트 핸들러 페이로드가 탐지되어 교차 사이트 스크립팅으로 분류됨.',
-    },
-    {
-      pattern: /(?:\.\.\/){2,}|etc\/passwd|etc\/shadow/i,
-      attackId: 'T1083',
-      tacticId: 'TA0007',
-      capecId: 'CAPEC-126',
-      cweId: 'CWE-22',
-      confidence: 85,
-      baseSeverityScore: 7.0,
-      reasoningKo: '상위 디렉터리 탈출/민감 파일 경로가 탐지되어 경로 순회로 분류됨.',
-    },
-    {
-      // [F04 수정] SSRF: 내부 IP/호스트명 문자열 단독은 공격 근거가 되지 않는다.
-      // 기존 규칙은 `localhost`, `127.0.0.1` 문자열만으로도 SSRF로 분류했기 때문에
-      // "ERROR db connect 127.0.0.1:5432 timeout" 같은 정상 DB 오류 로그가
-      // 오탐으로 공격 분류된 사례가 있었다. 이제 다음 경우에만 SSRF로 분류한다:
-      // 1) 클라우드 메타데이터 엔드포인트(169.254.169.254, metadata.google.internal,
-      //    EC2 IMDS latest/meta-data 경로) 직접 접근
-      // 2) gopher:// 등 위험 프로토콜 스킴 사용
-      // 3) URL 파라미터 컨텍스트에서 내부 호스트(localhost/127.0.0.1/[::1]/0.0.0.0)
-      //    가 참조된 경우
-      // [위험 저감] 파라미터 이름 허용목록을 확장한다. 커스텀 이름(next/continue/
-      // target_url 등)으로 내부 호스트가 지목되는 변형을 놓치지 않도록
-      // commonly-used 파라미터 별칭을 함께 검사하되, 파라미터 키가 실제로
-      // 내부 호스트를 "값으로" 가질 때만 오탐 없이 탐지한다.
-      pattern:
-        /169\.254\.169\.254|metadata\.google\.internal|latest\/meta-data|gopher:\/\/|(?:[?&;]\s*|\b(?:redirect_uri|redirect_url|redirect_to|redirect|returnUrl|return_url|returnTo|return_to|next|continue|goto|destination|dest|target|target_url|source_url|src_url|callback|callback_url|webhook|webhook_url|url|uri|src|href|image|img|icon|feed|proxy|fetch|load|site|page|view|folder|window|manifest|file|document|path|endpoint|api|api_url)\b\s*[=:]\s*)['"]?(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d{1,5})?(?=[\s'"&;,)\/]|$)/i,
-      attackId: 'T1190',
-      tacticId: 'TA0001',
-      capecId: 'CAPEC-664',
-      cweId: 'CWE-918',
-      confidence: 88,
-      baseSeverityScore: 8.0,
-      reasoningKo: '내부/메타데이터 엔드포인트 접근이 탐지되어 서버측 요청 위조(SSRF)로 분류됨.',
-    },
-    {
-      pattern: /;\s*(curl|wget|sh|bash)|\|\s*sh\b|\$\(/i,
-      attackId: 'T1059',
-      tacticId: 'TA0002',
-      capecId: 'CAPEC-88',
-      cweId: 'CWE-78',
-      confidence: 90,
-      baseSeverityScore: 9.0,
-      reasoningKo: '셸 파이프/명령 치환 패턴이 탐지되어 OS 명령 주입으로 분류됨.',
-    },
-    {
-      pattern: /failed password|authentication failure|invalid user/i,
-      attackId: 'T1110',
-      tacticId: 'TA0006',
-      capecId: 'CAPEC-49',
-      cweId: 'CWE-307',
-      confidence: 80,
-      baseSeverityScore: 6.5,
-      reasoningKo: '반복 인증 실패 로그가 탐지되어 무차별 대입 공격으로 분류됨.',
-    },
-    {
-      pattern: /nmap|masscan|port\s*scan|connection refused/i,
-      attackId: 'T1046',
-      tacticId: 'TA0007',
-      capecId: 'CAPEC-300',
-      cweId: 'CWE-200',
-      confidence: 70,
-      baseSeverityScore: 5.0,
-      reasoningKo: '스캐너/연결 거부 패턴이 탐지되어 네트워크 서비스 탐색으로 분류됨.',
-    },
-  ];
-  for (const rule of rules) {
+  for (const rule of HEURISTIC_ATTACK_RULES) {
     if (rule.pattern.test(line)) {
       const { pattern: _pattern, ...classification } = rule;
       return {
