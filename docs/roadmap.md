@@ -1,6 +1,6 @@
 # ThreatGraph SecOps — 완료 매트릭스와 다음 단계 (PM 상태 문서)
 
-> 갱신: 2026-12-29 · 기준: `main` HEAD `b9955e7`(+docs) · 검증: lint 0에러 · build 성공 · 테스트 159/159 · CI green · 프로덕션 배포 Ready
+> 갱신: 2026-12-29 · 기준: `main` HEAD `b6bc8db`(+docs) · 검증: lint 0에러 · build 성공 · 테스트 163/163 · CI green · 프로덕션 배포 Ready
 
 ## 0. Phase 1 — 6단계 데이터 흐름 가시화 (2026-12-29 완료)
 
@@ -54,6 +54,7 @@
 | `f32659e` | Phase 2 SOAR 실행 웹훅 — `SOAR_WEBHOOK_URL` fire-and-forget 통지(SSRF 가드: https/루프백·사설 IP 거부) + 테스트 6건 (149/149) |
 | `104a7bf` | 수집 현황(/ingestion) 전역 기간·서버 상태 반영 — `?range=` 필터/기간별 버킷(24h·7d·all)·서버 파이프라인 상태 카드 + 순수 로직 테스트 5건 (154/154) |
 | `b9955e7` | Phase 2 SOAR 실커넥터 어댑터 — `SOAR_CONNECTOR_URL` 위임(sent/failed+502 정직 기록, 토큰 Bearer) + 테스트 5건 (159/159) |
+| `b6bc8db` | 운영 admin 시뮬레이션 모드 — 설정 화면 토글(게이트: 프로덕션+admin)로 데모 시드 전 메뉴 확인, 영속화 가드+종료 시 재수화+경고 배너 + 테스트 4건 (163/163). 실 브라우저 전 메뉴 확인 완료 |
 
 ## 3. 다음 단계 백로그 (우선순위)
 
@@ -79,3 +80,4 @@
 - **Phase 2 LLM/웹훅 env**: Copilot LLM은 루프백 전용 강제(`COPILOT_LLM_ENDPOINT` 기본 1235, Strata 사용 시 `COPILOT_LLM_DISABLE_THINKING=true`). Vercel 프로덕션에서는 루프백 LLM에 도달할 수 없어 503 폴백 신호 → 클라이언트 결정론 엔진으로 답한다(설계상 정상 동작). SOAR 웹훅 `SOAR_WEBHOOK_URL`은 운영자 설정 전용 — https(루프백 http 예외), 사설/링크 로컬 IP·자격증명 URL 거부.
 - **SOAR 실커넥터**: `SOAR_CONNECTOR_URL` 설정 시 notify_telegram 외 액션을 운영자 엔드포인트로 위임(2xx=sent, 실패=failed+502, 토큰=Bearer). URL 정책은 웹훅과 동일. 미설정이면 `pending` 정직 표기 유지 — 커넥터 구현(방화벽/SG 반영)은 운영자 인프라 소유.
 - **수집 현황(/ingestion)**: 전역 기간(?range=) 필터·기간별 버킷·서버 파이프라인 상태 카드를 표시한다(`src/lib/ingestionRange.ts` 규칙 단일 소스). 프로덕션에서 수집기·이벤트가 비어 있으면 빈 안내가 정상(F01: 목업 시드 금지) — 데이터는 로그인 후 영속 이벤트가 있을 때 표시된다.
+- **운영 시뮬레이션**: 프로덕션 admin은 설정 화면 토글로 데모 시드를 브라우저에만 불러올 수 있다(`canUseSimulation` 게이트). 시드 데이터의 서버 영속화는 차단되며(지속성 효과 가드), 종료 시 실제 데이터로 재수화한다. 로컬 개발 서버(`tsx server.ts`)는 코드 변경 후 재시작(또는 `npm run build` 재생성)이 필요하고, 프로덕션 반영은 main 푸시 시 Vercel 자동 배포로 이뤄진다.

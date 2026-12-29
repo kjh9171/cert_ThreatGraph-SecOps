@@ -637,8 +637,21 @@ npm run lint
 | 운영(Production) | `npm run build && npm start` 또는 Vercel | 시드 없음. 업로드/분석된 로그만 표시 |
 
 프로덕션 번들에서는 `INITIAL_EVENTS`, `DEFAULT_LOG_COLLECTORS`, `REALTIME_STREAM_SAMPLES` 등
-데모 데이터가 제거된다(`import.meta.env.DEV` 분기). 따라서 배포 서비스에는 테스트 로그가
-표시되지 않는다.
+데모 데이터가 기본 상태로 표시되지 않는다(`import.meta.env.DEV` 분기). 따라서 배포 서비스에는
+테스트 로그가 표시되지 않는다.
+
+### 운영 시뮬레이션 (관리자 전용)
+
+프로덕션에서 admin으로 로그인하면 **설정 및 관리** 화면의
+`운영 시뮬레이션 (관리자 전용)` 카드로 로컬 데모와 같은 시드 데이터
+(이벤트·배치·수집기·사용자/감사 샘플)를 브라우저에만 불러와
+수집·분석·대응·지식·설정 전 메뉴를 확인할 수 있다.
+
+- 클라이언트 상태 전용: 시뮬레이션 데이터는 서버에 저장되지 않는다
+  (이벤트/라벨 지속성 효과에 `simulationActive` 가드 적용).
+- 종료 시 상태를 비우고 저장된 실제 데이터로 다시 불러온다(재수화).
+- 시뮬레이션 중에도 SOAR 실행을 승인하면 실제 감사 기록이 남으므로 배너로 경고한다.
+- 게이트 판정은 `src/lib/simulationMode.ts`(`canUseSimulation`: 프로덕션 빌드 + admin)
 
 ---
 
