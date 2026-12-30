@@ -104,6 +104,8 @@ export function toEnrichedEvent(
     tacticId: event.tacticId,
     capecId: event.capecId,
     cweId: event.cweId,
+    // [통합 파이프라인] user.name passthrough — 5단계 공격 체인의 userName 노드.
+    userName: event.userName,
     labelStatus: labelOverrides[event.id] ?? deriveLabelStatus(event),
     confidence: event.confidence,
     baseSeverity: event.baseSeverityScore,

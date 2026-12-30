@@ -8,12 +8,15 @@ import {
   Eye,
   Filter,
   Grid,
+  Loader2,
   Network,
   Printer,
   ShieldCheck,
   TrendingUp,
+  X,
 } from 'lucide-react';
-import type { AnalyzedEvent, AssetConfig, LabelStatus } from '../types/security';
+import type { AnalyzedEvent, AssetConfig, LabelStatus, OntologyChainResponse } from '../types/security';
+import { secopsFetch } from '../lib/api-client';
 import {
   enrichEvents,
   formatTimestamp,
@@ -113,6 +116,37 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
   const [labelFilter, setLabelFilter] = useState<'ALL' | LabelStatus>('ALL');
   const [xaiEventId, setXaiEventId] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  // [통합 파이프라인] 온톨로지 기반 5단계 공격 체인 패널 — 흐름별 대표 이벤트로 조회.
+  const [chainEventId, setChainEventId] = useState<string | null>(null);
+  const [chainData, setChainData] = useState<OntologyChainResponse | null>(null);
+  const [chainLoading, setChainLoading] = useState(false);
+  const [chainError, setChainError] = useState<string | null>(null);
+
+  /** 온톨로지 5단계 체인 조회 — 실패해도 화면을 막지 않고 패널内に 오류를 표시한다. */
+  const openOntologyChain = async (eventId: string) => {
+    setChainEventId(eventId);
+    setChainLoading(true);
+    setChainError(null);
+    setChainData(null);
+    try {
+      const data = await secopsFetch<OntologyChainResponse>(
+        `/api/v1/ontology/chain/${encodeURIComponent(eventId)}`,
+        {},
+        { timeoutMs: 10_000 }
+      );
+      setChainData(data);
+    } catch (err) {
+      setChainError((err as Error).message || '공격 체인을 불러오지 못했습니다.');
+    } finally {
+      setChainLoading(false);
+    }
+  };
+
+  const closeOntologyChain = () => {
+    setChainEventId(null);
+    setChainData(null);
+    setChainError(null);
+  };
 
   const enriched = useMemo(
     () => enrichEvents(events, assets, labelOverrides),
@@ -398,6 +432,88 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
           </div>
           <Activity className="h-4 w-4 text-slate-400" />
         </div>
+
+        {/* [통합 파이프라인] 온톨로지 5단계 공격 체인 패널 — 선택한 흐름의 대표 이벤트 기준 */}
+        {chainEventId && (
+          <div
+            className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+            aria-label="온톨로지 5단계 공격 체인"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="min-w-0 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                온톨로지 5단계 공격 체인
+                <span className="ml-1.5 font-mono font-normal text-emerald-700/80 dark:text-emerald-300/80">
+                  {chainEventId}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={closeOntologyChain}
+                aria-label="체인 패널 닫기"
+                className="shrink-0 rounded p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/40"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {chainLoading && (
+              <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300" role="status">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                온톨로지 체인을 조회하는 중…
+              </div>
+            )}
+            {!chainLoading && chainError && (
+              <p className="text-xs text-red-700 dark:text-red-400">{chainError}</p>
+            )}
+            {!chainLoading && chainData && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-stretch gap-1">
+                  {chainData.chain.map((step, index, steps) => (
+                    <React.Fragment key={step.kind}>
+                      <div className="min-w-[150px] flex-1 rounded border border-emerald-200 bg-white p-2 dark:border-emerald-800 dark:bg-slate-900">
+                        <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          {step.step}. {step.labelKo}
+                        </div>
+                        <div className="mt-0.5 break-all font-mono text-xs font-medium text-slate-800 dark:text-slate-200">
+                          {step.value}
+                        </div>
+                        <div className="mt-0.5 text-[10px] leading-tight text-slate-500 dark:text-slate-400">
+                          {step.detailKo}
+                        </div>
+                      </div>
+                      {index < steps.length - 1 && (
+                        <ArrowRight className="h-3 w-3 shrink-0 self-center text-emerald-500" />
+                      )}
+                    </React.Fragment>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  {chainData.capec.map((item) => (
+                    <span
+                      key={item.id}
+                      title={item.nameKo}
+                      className="rounded-full border border-slate-200 bg-white px-1.5 py-px font-mono text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    >
+                      {item.id}
+                    </span>
+                  ))}
+                  {chainData.cve.map((item) => (
+                    <span
+                      key={item.id}
+                      title={item.title}
+                      className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px font-mono text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
+                    >
+                      {item.id}
+                    </span>
+                  ))}
+                  <span className="rounded-full border border-slate-200 bg-white px-1.5 py-px text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+                    STIX {chainData.stix.specVersion} 개체 {chainData.stix.objects.length}건
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex gap-3 overflow-x-auto pb-1">
           {flows.map((flow) => {
             const severity = severityLabel(flow.maxRisk);
@@ -430,6 +546,16 @@ export const LogAnalysisView: React.FC<LogAnalysisViewProps> = ({
                     >
                       <Eye className="h-3 w-3" />
                       XAI
+                    </button>
+                    {/* [통합 파이프라인] 온톨로지 5단계 공격 체인(IP→자산→사용자→ATT&CK→CWE) */}
+                    <button
+                      type="button"
+                      onClick={() => void openOntologyChain(flow.eventId)}
+                      title="온톨로지 기반 5단계 공격 체인 보기"
+                      className="inline-flex items-center gap-1 rounded border border-emerald-200 px-1.5 py-0.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                    >
+                      <ShieldCheck className="h-3 w-3" />
+                      체인
                     </button>
                     {onOpenHeatmap && flow.attackId && (
                       <button

@@ -7,9 +7,17 @@ import {
   Network,
   RefreshCw,
   Send,
+  ShieldCheck,
   Ticket,
 } from 'lucide-react';
-import type { EnrichedSecurityEvent, SoarAction, SoarExecutionRecord, TriageAlert, TriageEvidencePack } from '../types/security';
+import type {
+  EnrichedSecurityEvent,
+  SoarAction,
+  SoarExecutionRecord,
+  SoarRequestRecord,
+  TriageAlert,
+  TriageEvidencePack,
+} from '../types/security';
 import type { OrgRiskScoreResult } from '../lib/riskScore';
 import { RISK_LEVEL_META } from '../lib/riskScore';
 import {
@@ -20,7 +28,7 @@ import {
   type CopilotAnswer,
   type CopilotRecommendation,
 } from '../lib/copilot';
-import { isSoarAction, soarActionLabel } from '../lib/soar';
+import { SOAR_REQUEST_STATUS_LABEL, isSoarAction, soarActionLabel } from '../lib/soar';
 import { Card } from './SecOpsShared';
 
 /**
@@ -106,6 +114,18 @@ interface Props {
   executions: SoarExecutionRecord[];
   /** [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 이력(최신순) */
   triageAlerts: TriageAlert[];
+  /** [통합 파이프라인] 이중 승인(4-eyes) 대기열 — App이 fetchSoarRequests로 주입 */
+  soarRequests?: SoarRequestRecord[];
+  /** 현재 세션 사용자 ID — 4-eyes 프론트 게이트(L1 승인자는 L2 버튼 비활성) */
+  currentUserId?: string;
+  /** L1(1차) 승인 권한 — analyst/admin/responder */
+  canApproveL1?: boolean;
+  /** L2(2차) 승인 권한 — admin/responder */
+  canApproveL2?: boolean;
+  /** 이중 승인 대기열 작업 — App이 API 호출 + 대기열 갱신을 처리 */
+  onApproveL1?: (request: SoarRequestRecord) => void;
+  onApproveL2?: (request: SoarRequestRecord) => void;
+  onReject?: (request: SoarRequestRecord) => void;
   /** 이력 로딩 중 — 스켈레톤 표시 */
   loading: boolean;
   /** 관리자 여부 — false면 실행 버튼 비활성(서버 requireRole('admin') 1차 방어선) */
@@ -122,6 +142,13 @@ export const CopilotPanel: React.FC<Props> = ({
   org,
   executions,
   triageAlerts,
+  soarRequests = [],
+  currentUserId = '',
+  canApproveL1 = false,
+  canApproveL2 = false,
+  onApproveL1,
+  onApproveL2,
+  onReject,
   loading,
   isAdmin,
   onExecuteRecommendation,
@@ -296,6 +323,109 @@ export const CopilotPanel: React.FC<Props> = ({
             </ul>
           )}
         </section>
+
+        {/* [통합 파이프라인] 2b) SOAR 이중 승인(4-eyes) 대기열 — 요청 생성 후 대기 상태 표시 */}
+        {soarRequests.length > 0 && (
+          <section aria-label="SOAR 이중 승인 대기열">
+            <div className="mb-1.5 flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">SOAR 이중 승인 대기열</h3>
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-px text-[9px] font-semibold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                4-eyes
+              </span>
+            </div>
+            <ul className="space-y-1.5">
+              {soarRequests.map((request) => {
+                const isPendingL1 = request.status === 'PENDING_L1';
+                const isPendingL2 = request.status === 'PENDING_L2';
+                // [보안·4-eyes] 프론트 게이트 — L1 승인자 본인은 L2 버튼 비활성(서버가 재강제).
+                const isSelfL1Approver =
+                  isPendingL2 && Boolean(currentUserId) && request.firstApproverId === currentUserId;
+                return (
+                  <li
+                    key={request.requestId}
+                    className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full border px-1.5 py-px text-[9px] font-semibold ${
+                          request.status === 'PENDING_L1'
+                            ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300'
+                            : request.status === 'PENDING_L2'
+                              ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300'
+                              : request.status === 'EXECUTED'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                        }`}
+                      >
+                        {SOAR_REQUEST_STATUS_LABEL[request.status]}
+                      </span>
+                      <span className="text-[9px] text-slate-400 dark:text-slate-500">
+                        {formatRelativeTime(request.updatedAt)} · v{request.version}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px]">
+                      <span className="rounded bg-slate-100 px-1 py-px font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        {soarActionLabel(request.action)}
+                      </span>
+                      <span className="truncate font-mono text-slate-500 dark:text-slate-400" title={request.target}>
+                        → {request.target}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[9px] text-slate-400 dark:text-slate-500">
+                      요청 {request.createdBy} · {request.detectionId ? `탐지 ${request.detectionId}` : '수동 제안'}
+                      {isPendingL2 && request.firstApproverEmail
+                        ? ` · L1: ${request.firstApproverEmail}`
+                        : ''}
+                    </p>
+                    {(isPendingL1 || isPendingL2) && (onApproveL1 || onApproveL2 || onReject) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        {isPendingL1 && canApproveL1 && onApproveL1 && (
+                          <button
+                            type="button"
+                            onClick={() => onApproveL1(request)}
+                            className="rounded-md bg-blue-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-blue-700"
+                          >
+                            1차 승인
+                          </button>
+                        )}
+                        {isPendingL2 && canApproveL2 && onApproveL2 && (
+                          <button
+                            type="button"
+                            onClick={() => onApproveL2(request)}
+                            disabled={isSelfL1Approver}
+                            title={
+                              isSelfL1Approver
+                                ? '이중 승인(4-eyes): 2차 승인자는 1차 승인자와 동일인일 수 없습니다'
+                                : undefined
+                            }
+                            className="rounded-md bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-600"
+                          >
+                            2차 승인
+                          </button>
+                        )}
+                        {isPendingL2 && canApproveL2 && isSelfL1Approver && (
+                          <span className="text-[9px] text-amber-600 dark:text-amber-400">
+                            L1 승인자 본인 — 4-eyes 위반으로 L2 승인 불가
+                          </span>
+                        )}
+                        {canApproveL1 && onReject && (
+                          <button
+                            type="button"
+                            onClick={() => onReject(request)}
+                            className="rounded-md border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-900"
+                          >
+                            반려
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         {/* 3) 자동 트리아지 에이전트 — [P0] 읽기 전용 요약/추천 + [P1] 원클릭 승인·증거 팩 */}
         <section aria-label="자동 트리아지">

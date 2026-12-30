@@ -106,6 +106,37 @@ export const PipelineStatusBar: React.FC<Props> = ({ status, onRefresh, onNaviga
             {stage.metric.toLocaleString('ko-KR')}
           </div>
         )}
+        {/* [통합 파이프라인] 라이브 카운트 뱃지 — 인시던트(05 위협 인사이트)·이중 승인 대기(06 SOAR) */}
+        {id === 'insight' && status?.incidents && status.incidents.total > 0 && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            <span
+              className="rounded-full border border-rose-200 bg-rose-50 px-1.5 py-px text-[9px] font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+              title={`킬체인 승격 인시던트 ${status.incidents.total}건(24h ${status.incidents.last24h}건)`}
+            >
+              인시던트 {status.incidents.total}
+            </span>
+          </div>
+        )}
+        {id === 'response' && status?.soarApprovals && (status.soarApprovals.pendingL1 > 0 || status.soarApprovals.pendingL2 > 0) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {status.soarApprovals.pendingL1 > 0 && (
+              <span
+                className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px text-[9px] font-semibold text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
+                title="1차(L1) 승인 대기"
+              >
+                L1 대기 {status.soarApprovals.pendingL1}
+              </span>
+            )}
+            {status.soarApprovals.pendingL2 > 0 && (
+              <span
+                className="rounded-full border border-blue-200 bg-blue-50 px-1.5 py-px text-[9px] font-semibold text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300"
+                title="2차(L2) 승인 대기 — 4-eyes"
+              >
+                L2 대기 {status.soarApprovals.pendingL2}
+              </span>
+            )}
+          </div>
+        )}
       </button>
     );
   };

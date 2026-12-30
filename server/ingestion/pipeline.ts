@@ -31,6 +31,8 @@ import { getPersistStore } from '../db/persistStore.ts';
 import { runTriageForBatch, toTriageSourceEvent } from '../services/triageAgent.ts';
 // [P2 자율 응답 엔진] 복합 트리거 + 비파괴 액션 한정 자동 대응(킬스위치 기본 off).
 import { runAutoRespondForBatch, toAutoRespondCandidate } from '../services/autoRespond.ts';
+// [통합 파이프라인 Step 2] 킬체인 상관분석 → 인시던트 승격(audit_logs 재사용 영속화).
+import { runKillChainCorrelation } from '../detection/killChainCorrelator.ts';
 import {
   normalizeLine,
   type NormalizedSecurityEvent,
@@ -191,6 +193,7 @@ export async function buildPayload(
     dstIp: event.destinationIp || undefined,
     dstPort: event.destinationPort || undefined,
     sourceIp: event.sourceIp,
+    userName: event.userName || undefined,
     rawLog: event.raw,
     attackId: topRule?.attackId ?? 'UNKNOWN',
     tacticId: topRule?.tacticId ?? 'UNKNOWN',
@@ -285,5 +288,13 @@ export async function handleIngestBatch(
     payloads.map(({ payload }) => toAutoRespondCandidate(payload))
   ).catch((err: unknown) => {
     console.error('[auto-respond] 배치 자동 응답 실패:', err);
+  });
+
+  // [통합 파이프라인 Step 2] 킬체인 상관분석 — 저장 이벤트 전체를 다시 묶어
+  // 다단계 전술(2단계 이상) 흐름을 인시던트로 승격한다(audit_logs 재사용 영속화).
+  // 비차단(void+catch): 상관분석 실패가 인제스트 응답/큐 소비를 죽이지 않는다.
+  // 테넌트별 직렬 큐가 중복 실행을 막으므로 배치마다 호출해도 안전하다.
+  void runKillChainCorrelation(tenantId).catch((err: unknown) => {
+    console.error('[kill-chain-correlator] 배치 상관분석 실패:', err);
   });
 }

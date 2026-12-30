@@ -57,6 +57,7 @@ import type {
   PipelineStatusResponse,
   RiskEngineConfig,
   SoarExecutionRecord,
+  SoarRequestRecord,
   ThreatModelResult,
   TriageAlert,
   TriageAlertsResponse,
@@ -95,7 +96,15 @@ import { PipelineStatusBar } from './components/PipelineStatusBar';
 import { CopilotPanel } from './components/CopilotPanel';
 import { SoarApprovalModal } from './components/SoarApprovalModal';
 import { synthesizePipelineStatus, type CopilotRecommendation } from './lib/copilot';
-import { executeSoarAction, fetchSoarExecutions, soarActionLabel } from './lib/soar';
+import {
+  approveSoarRequestL1,
+  approveSoarRequestL2,
+  createSoarRequest,
+  fetchSoarExecutions,
+  fetchSoarRequests,
+  rejectSoarRequest,
+  soarActionLabel,
+} from './lib/soar';
 import { maskSensitive, planGoldBatchPromotion, sha256Hex, buildStixBundle, type GoldBatchCandidate } from './lib/kbEngine';
 import { generateSampleCampaign } from './lib/sampleSeeder';
 import { DEMO_MODE } from './lib/runtimeMode';
@@ -410,6 +419,8 @@ export default function App() {
   // [Ingest Pipeline] 웹훅 인제스트 버퍼/포맷 통계 — 조회 실패 시 위젯이 페일 세이프(null).
   const [ingestStatus, setIngestStatus] = useState<IngestStatusResponse | null>(null);
   const [soarExecutions, setSoarExecutions] = useState<SoarExecutionRecord[]>([]);
+  // [통합 파이프라인] SOAR 이중 승인(4-eyes) 대기열 — 요청 생성/승인/반려 상태 표시.
+  const [soarRequests, setSoarRequests] = useState<SoarRequestRecord[]>([]);
   // [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 이력 — 실패해도 대시보드를 막지 않는다.
   const [triageAlerts, setTriageAlerts] = useState<TriageAlert[]>([]);
   const [soarDataLoading, setSoarDataLoading] = useState(false);
@@ -474,6 +485,8 @@ export default function App() {
   // SOAR 승인 실행 게이트 — 관리자 + 전담 대응자(responder). 서버의
   // requireRole('admin', 'responder')와 동일한 허용 목록을 유지한다.
   const canApproveSoar = isAdmin || sessionRole === 'responder';
+  // [통합 파이프라인] 이중 승인 L1(1차) 게이트 — analyst/admin/responder(서버 requireRole과 동일 목록).
+  const canApproveSoarL1 = canApproveSoar || sessionRole === 'analyst';
 
   // [운영 시뮬레이션] 프로덕션에서 admin이 로컬 데모와 같은 시드 데이터로 전 메뉴를
   // 확인하는 일회성 모드. 클라이언트 상태에만 적용하며 서버에 영속화하지 않는다
@@ -719,7 +732,7 @@ export default function App() {
     if (DEMO_MODE) return;
     setSoarDataLoading(true);
     try {
-      const [status, executions, ingest, triage] = await Promise.all([
+      const [status, executions, ingest, triage, requests] = await Promise.all([
         secopsFetch<PipelineStatusResponse>('/api/v1/pipeline/status', {}, { timeoutMs: 10_000 }),
         fetchSoarExecutions(20),
         // [Ingest Pipeline] 인제스트 상태는 병렬 조회 — 실패해도 인제스트 위젯만
@@ -737,11 +750,17 @@ export default function App() {
             return { alerts: [] as TriageAlert[] };
           }
         ),
+        // [통합 파이프라인] SOAR 이중 승인 대기열 — 실패해도 대기열 섹션만 빈 상태 유지.
+        fetchSoarRequests().catch((err: unknown) => {
+          console.error('[SOAR Requests] 이중 승인 대기열 조회 실패:', err);
+          return [] as SoarRequestRecord[];
+        }),
       ]);
       setPipelineStatus(status);
       setSoarExecutions(executions);
       setIngestStatus(ingest);
       setTriageAlerts(triage.alerts);
+      setSoarRequests(requests);
     } catch (err) {
       console.error('[Phase 1] 파이프라인 상태 조회 실패:', err);
     } finally {
@@ -770,48 +789,178 @@ export default function App() {
     return DEMO_MODE ? demoPipelineStatus : pipelineStatus;
   }, [simulationActive, events, soarExecutions, demoPipelineStatus, pipelineStatus]);
 
-  /** SOAR 실행 승인 확인 — 프로덕션은 API 호출(admin+approved 게이트), 데모는 시뮬레이션 기록. */
+  /**
+   * SOAR 실행 승인 요청 확인 — [통합 파이프라인] 이중 승인(4-eyes) semantics.
+   * 프로덕션: POST /api/v1/soar/requests → PENDING_L1 대기열 편입(실제 실행은
+   * L1+L2 승인 이후). 데모: 클라이언트 시뮬레이션으로 대기열에 합성 기록.
+   */
   const handleSoarConfirm = async (note: string) => {
     const rec = soarApproval;
     if (!rec) return;
     setSoarSubmitting(true);
     try {
       if (DEMO_MODE) {
-        // 데모 모드: 클라이언트 시뮬레이션 — 외부 전송 없이 로컬 상태 + 감사 로그에만 기록.
-        const record: SoarExecutionRecord = {
-          executionId: `soar-demo-${Date.now()}-${soarExecutions.length}`,
+        // 데모 모드: 클라이언트 시뮬레이션 — 외부 전송 없이 로컬 대기열 상태에만 기록.
+        const nowIso = new Date().toISOString();
+        const request: SoarRequestRecord = {
+          requestId: `soar-demo-req-${Date.now()}-${soarRequests.length}`,
           action: rec.action,
           target: rec.target,
           detectionId: rec.evidenceEventIds[0] ?? '',
           note,
-          status: 'executed',
-          connectorStatus: rec.action === 'notify_telegram' ? 'sent' : 'pending',
-          approvedBy: 'admin@certlab.work',
-          executedAt: new Date().toISOString(),
+          status: 'PENDING_L1',
+          createdBy: 'admin@certlab.work',
+          createdAt: nowIso,
+          version: 1,
+          firstApproverId: '',
+          firstApproverEmail: '',
+          l1ApprovedAt: '',
+          l2ApprovedAt: '',
+          execution: null,
+          updatedAt: nowIso,
         };
-        setSoarExecutions((prev) => [record, ...prev].slice(0, 20));
-        addAudit('SOAR_EXECUTE', `${rec.action} → ${rec.target}`, '승인 대기', '실행됨(데모 시뮬레이션)');
-        notify(`SOAR 액션 "${soarActionLabel(rec.action)}" 실행이 기록되었습니다(데모 시뮬레이션).`);
+        setSoarRequests((prev) => [request, ...prev].slice(0, 50));
+        addAudit('SOAR_REQUEST', `${rec.action} → ${rec.target}`, '제출됨', '이중 승인 대기열 편입(데모 시뮬레이션)');
+        notify(`SOAR 액션 "${soarActionLabel(rec.action)}" 승인 요청이 이중 승인(4-eyes) 대기열에 편입되었습니다(데모 시뮬레이션).`);
       } else {
-        const record = await executeSoarAction({
+        const request = await createSoarRequest({
           action: rec.action,
           target: rec.target,
           detectionId: rec.evidenceEventIds[0] ?? '',
           note,
-          approved: true,
         });
-        setSoarExecutions((prev) =>
-          [record, ...prev.filter((item) => item.executionId !== record.executionId)].slice(0, 20)
+        setSoarRequests((prev) =>
+          [request, ...prev.filter((item) => item.requestId !== request.requestId)].slice(0, 50)
         );
-        notify(`SOAR 액션 "${soarActionLabel(record.action)}"이(가) 실행되고 감사 로그에 기록되었습니다.`);
+        notify(
+          `SOAR 액션 "${soarActionLabel(request.action)}" 승인 요청이 생성되었습니다 — 1차(L1) 승인 후 다른 인원의 2차(L2) 승인(4-eyes)이 필요합니다.`
+        );
         void refreshPipelineData();
       }
       setSoarApproval(null);
       setSoarApprovalEvidence(null);
     } catch (err) {
-      setToast({ type: 'error', message: (err as Error).message || 'SOAR 실행에 실패했습니다.' });
+      setToast({ type: 'error', message: (err as Error).message || 'SOAR 승인 요청에 실패했습니다.' });
     } finally {
       setSoarSubmitting(false);
+    }
+  };
+
+  // ── [통합 파이프라인] 이중 승인(4-eyes) 대기열 액션 ────────────────────────
+  /** 대기열을 서버에서 재동기화 — 실패해도 화면을 막지 않는다(페일 세이프). */
+  const refreshSoarRequests = async () => {
+    if (DEMO_MODE) return;
+    try {
+      setSoarRequests(await fetchSoarRequests());
+    } catch (err) {
+      console.error('[SOAR Requests] 대기열 재조회 실패:', err);
+    }
+  };
+
+  /** L1(1차) 승인 — analyst/admin/responder. 실패 시 서버 메시지를 토스트로 노출. */
+  const handleApproveSoarL1 = async (request: SoarRequestRecord) => {
+    if (DEMO_MODE) {
+      // 데모 모드: 로컬 상태 전이 시뮬레이션(PENDING_L1 → PENDING_L2).
+      const nowIso = new Date().toISOString();
+      const updated: SoarRequestRecord = {
+        ...request,
+        status: 'PENDING_L2',
+        firstApproverId: session?.user.id ?? 'demo-user',
+        firstApproverEmail: session?.user.email ?? 'demo@certlab.work',
+        l1ApprovedAt: nowIso,
+        version: request.version + 1,
+        updatedAt: nowIso,
+      };
+      setSoarRequests((prev) =>
+        [updated, ...prev.filter((item) => item.requestId !== updated.requestId)].slice(0, 50)
+      );
+      notify(`"${soarActionLabel(updated.action)}" 요청이 1차 승인되었습니다(데모 시뮬레이션) — 다른 인원의 2차 승인이 필요합니다.`);
+      return;
+    }
+    try {
+      const updated = await approveSoarRequestL1(request.requestId);
+      setSoarRequests((prev) =>
+        [updated, ...prev.filter((item) => item.requestId !== updated.requestId)].slice(0, 50)
+      );
+      notify(`"${soarActionLabel(updated.action)}" 요청이 1차 승인되었습니다 — 이제 다른 인원의 2차(L2) 승인이 필요합니다.`);
+      void refreshPipelineData();
+    } catch (err) {
+      setToast({ type: 'error', message: (err as Error).message || 'L1 승인에 실패했습니다.' });
+    }
+  };
+
+  /** L2(2차) 승인 — admin/responder + 서버 4-eyes 검증(동일인 403). */
+  const handleApproveSoarL2 = async (request: SoarRequestRecord) => {
+    if (DEMO_MODE) {
+      // 데모 모드: 로컬 상태 전이 시뮬레이션(PENDING_L2 → EXECUTED, 실행 이력 합성).
+      const nowIso = new Date().toISOString();
+      const updated: SoarRequestRecord = {
+        ...request,
+        status: 'EXECUTED',
+        l2ApprovedAt: nowIso,
+        execution: {
+          executionId: `soar-demo-exec-${Date.now()}`,
+          action: request.action,
+          target: request.target,
+          detectionId: request.detectionId,
+          note: request.note,
+          status: 'executed',
+          connectorStatus: request.action === 'notify_telegram' ? 'sent' : 'pending',
+          approvedBy: session?.user.email ?? 'demo@certlab.work',
+          executedAt: nowIso,
+        },
+        version: request.version + 1,
+        updatedAt: nowIso,
+      };
+      setSoarRequests((prev) =>
+        [updated, ...prev.filter((item) => item.requestId !== updated.requestId)].slice(0, 50)
+      );
+      notify(`"${soarActionLabel(updated.action)}" 요청이 2차 승인되어 실행되었습니다(데모 시뮬레이션).`);
+      return;
+    }
+    try {
+      const updated = await approveSoarRequestL2(request.requestId);
+      setSoarRequests((prev) =>
+        [updated, ...prev.filter((item) => item.requestId !== updated.requestId)].slice(0, 50)
+      );
+      notify(`"${soarActionLabel(updated.action)}" 요청이 2차 승인되어 실행되었습니다(감사 로그 기록).`);
+      void refreshPipelineData();
+    } catch (err) {
+      setToast({ type: 'error', message: (err as Error).message || 'L2 승인에 실패했습니다.' });
+    }
+  };
+
+  /** 반려 — PENDING_L1/PENDING_L2에서만 가능(서버 상태 재검증). */
+  const handleRejectSoarRequest = async (request: SoarRequestRecord) => {
+    const reason = window.prompt('반려 사유를 입력하세요(선택, 최대 500자):', '');
+    if (reason === null) return; // 취소
+    if (DEMO_MODE) {
+      // 데모 모드: 로컬 상태 전이 시뮬레이션(→ REJECTED).
+      const nowIso = new Date().toISOString();
+      const updated: SoarRequestRecord = {
+        ...request,
+        status: 'REJECTED',
+        rejectedBy: session?.user.email ?? 'demo@certlab.work',
+        rejectReason: reason.slice(0, 500),
+        rejectedAt: nowIso,
+        version: request.version + 1,
+        updatedAt: nowIso,
+      };
+      setSoarRequests((prev) =>
+        [updated, ...prev.filter((item) => item.requestId !== updated.requestId)].slice(0, 50)
+      );
+      notify(`"${soarActionLabel(updated.action)}" 요청이 반려되었습니다(데모 시뮬레이션).`);
+      return;
+    }
+    try {
+      const updated = await rejectSoarRequest(request.requestId, reason.slice(0, 500));
+      setSoarRequests((prev) =>
+        [updated, ...prev.filter((item) => item.requestId !== updated.requestId)].slice(0, 50)
+      );
+      notify(`"${soarActionLabel(updated.action)}" 요청이 반려되었습니다.`);
+      void refreshPipelineData();
+    } catch (err) {
+      setToast({ type: 'error', message: (err as Error).message || '반려에 실패했습니다.' });
     }
   };
 
@@ -1902,6 +2051,14 @@ export default function App() {
                     // SOAR 승인 실행 게이트 — 관리자 + responder(서버 requireRole과 동일 목록).
                     isAdmin={canApproveSoar}
                     triageAlerts={triageAlerts}
+                    // [통합 파이프라인] 이중 승인(4-eyes) 대기열 — L1 승인자는 본인 L2 버튼 비활성.
+                    soarRequests={soarRequests}
+                    currentUserId={session?.user.id ?? ''}
+                    canApproveL1={canApproveSoarL1}
+                    canApproveL2={canApproveSoar}
+                    onApproveL1={(request) => void handleApproveSoarL1(request)}
+                    onApproveL2={(request) => void handleApproveSoarL2(request)}
+                    onReject={(request) => void handleRejectSoarRequest(request)}
                     // [P1] 트리아지 출처 추천은 증거 팩을 함께 전달 — 승인 모달에 동봉된다.
                     onExecuteRecommendation={(rec, evidence) => {
                       setSoarApproval(rec);

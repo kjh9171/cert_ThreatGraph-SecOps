@@ -6,10 +6,13 @@ import {
   ATTACK_TACTICS,
   ATTACK_TECHNIQUES,
   CAPEC_PATTERNS,
+  CVE_RECORDS,
   CWE_WEAKNESSES,
   SIGMA_RULES,
   computeKillChains,
+  generateSampleStixBundle,
   inferHeterogeneousSource,
+  parseStixBundle,
 } from '../src/data/knowledgeBase.ts';
 import { assetIdFromNetwork, extractNetworkTuple } from '../src/lib/logParsing.ts';
 import type {
@@ -92,6 +95,12 @@ import { toNodeHandler } from 'better-auth/node';
 import { isIP } from 'node:net';
 // [F08] 테넌트 스코프 지속성 스토어(이벤트/라벨/감사로그/보존정책).
 import { getPersistStore, type AuditEntryRow } from './db/persistStore.ts';
+// [통합 파이프라인 Step 2] 킬체인 상관분석기 — 인시던트 승격 상태 재조회(읽기 전용 API).
+import {
+  KILL_CHAIN_INCIDENT_AUDIT_ACTION,
+  loadLatestIncidentRecords,
+  loadLatestIncidentStates,
+} from './detection/killChainCorrelator.ts';
 // [F09] 테넌트별 LLM 스위치·일일 한도, LLM 응답 검증·주입 격리.
 import { checkLlmQuota, consumeLlmQuota, getLlmConfig, setLlmConfig, getLlmUsage } from './utils/llmQuota.ts';
 import {
@@ -107,6 +116,7 @@ import type { LabelStatus } from '../src/types/security.ts';
 // [Phase 1] SOAR 실행/파이프라인 상태 공유 타입 — 프론트엔드와 단일 소스.
 // [P1] 트리아지 증거 팩 타입도 동일 계약에서 공유한다(server가 생성, 프론트가 표시).
 import type {
+  OntologyChainStep,
   PipelineStageHealth,
   PipelineStageId,
   PipelineStageStatus,
@@ -114,6 +124,10 @@ import type {
   SoarConnectorStatus,
   SoarExecutionRecord,
   SoarExecutionStatus,
+  SoarRequestRecord,
+  SoarRequestStatus,
+  ThreatModelingGateGap,
+  ThreatModelingGateRule,
   TriageAttackMapping,
   TriageEvidencePack,
   TriageReasoning,
@@ -200,6 +214,309 @@ function parseSoarExecutionRow(row: AuditEntryRow): SoarExecutionRecord | null {
     approvedBy: row.actorEmail,
     executedAt: row.createdAt,
   };
+}
+
+// ---------------------------------------------------------------------------
+// [통합 파이프라인] SOAR 실행 코어 — /api/v1/soar/execute(단일 승인)와
+// 이중 승인 요청의 approve-l2가 동일한 실행 의미를 공유한다.
+// ---------------------------------------------------------------------------
+
+/** SOAR 실행 코어 결과 — HTTP 매핑은 호출자(라우트)가 담당한다. */
+export type SoarExecutionOutcome =
+  /** 실행 성공 — soar_executed 감사 기록 완료 */
+  | { outcome: 'executed'; execution: SoarExecutionRecord }
+  /** 실행 실패(전송/커넥터) — failed 기록 + 웹훅 완료, 재시도 가능 */
+  | { outcome: 'failed'; error: string; execution: SoarExecutionRecord }
+  /** 실행 전제 미비(예: Telegram env 없음) — 감사 기록 없음, 상태 무변경 */
+  | { outcome: 'unavailable'; error: string }
+  /** 실행은 됐지만 감사 기록 쓰기 실패 — 성공으로 표기하지 않는다(정직성). */
+  | { outcome: 'storage_error'; error: string };
+
+/**
+ * SOAR 액션 실행 코어 — validate 통과 후의 실제 실행+기록을 담당한다.
+ *
+ * 의미 보존 원칙(기존 /api/v1/soar/execute와 동일):
+ * - notify_telegram: TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID 미설정 → unavailable(503, 기록 없음).
+ *   전송 실패 → failed 기록(audit) + 웹훅 + 502.
+ * - 그 외 액션: 실커넥터 어댑터 위임. 시도했으나 실패 → failed 기록 + 웹훅 + 502.
+ *   미설정(attempted=false) → pending 기록으로 성공 처리(기존 관행 유지).
+ * - 성공: soar_executed 감사 기록 + 웹훅. 기록 쓰기 실패 → storage_error(500).
+ */
+async function runSoarActionExecution(params: {
+  tenantId: string;
+  actorEmail: string;
+  action: SoarAction;
+  target: string;
+  detectionId: string;
+  note: string;
+}): Promise<SoarExecutionOutcome> {
+  const { tenantId, actorEmail, action: soarAction, target, detectionId, note } = params;
+
+  const executionId = `soar-${randomUUID()}`;
+  const executedAt = new Date().toISOString();
+  let status: SoarExecutionStatus = 'executed';
+  let connectorStatus: SoarConnectorStatus = 'pending';
+
+  // notify_telegram: 실발송. 실패 시에도 'failed' 기록을 감사 로그에 남긴다(시도 흔적 보존).
+  if (soarAction === 'notify_telegram') {
+    const botToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
+    const chatId = process.env.TELEGRAM_CHAT_ID ?? '';
+    if (!botToken || !chatId) {
+      return {
+        outcome: 'unavailable',
+        error: '서버에 TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID 환경변수가 설정되지 않았습니다.',
+      };
+    }
+    const text =
+      `[ThreatGraph SecOps] SOAR 경보 알림\n` +
+      `액션: ${soarAction}\n` +
+      `타깃: ${target}\n` +
+      (detectionId ? `탐지 ID: ${detectionId}\n` : '') +
+      (note ? `메모: ${note}\n` : '') +
+      `승인자: ${actorEmail || 'unknown'}\n` +
+      `실행 시각: ${executedAt}`;
+    const result = await sendTelegramMessage({ botToken, chatId }, text);
+    if (result.ok) {
+      connectorStatus = 'sent';
+    } else {
+      status = 'failed';
+      connectorStatus = 'failed';
+      const failedRecord: SoarExecutionRecord = {
+        executionId,
+        action: soarAction,
+        target,
+        detectionId,
+        note,
+        status,
+        connectorStatus,
+        approvedBy: actorEmail,
+        executedAt,
+      };
+      try {
+        await getPersistStore().writeAudit(tenantId, {
+          actorEmail,
+          action: SOAR_AUDIT_ACTION_PREFIX,
+          target,
+          detail: { ...failedRecord, error: result.error ?? '' },
+        });
+      } catch (err) {
+        console.error('[soar/execute] 실패 기록 감사 로그 기록 실패:', err);
+      }
+      void notifySoarExecution(buildSoarWebhookPayload(failedRecord, tenantId));
+      return {
+        outcome: 'failed',
+        error: result.error ?? 'Telegram 전송에 실패했습니다.',
+        execution: failedRecord,
+      };
+    }
+  }
+
+  // [F08] 감사 로그 재사용 — SOAR 실행 기록. 쓰기가 실패하면 성공 응답하지 않는다(정직성).
+  const record: SoarExecutionRecord = {
+    executionId,
+    action: soarAction,
+    target,
+    detectionId,
+    note,
+    status,
+    connectorStatus,
+    approvedBy: actorEmail,
+    executedAt,
+  };
+
+  // [Phase 2] 실커넥터 어댑터 — notify_telegram 외 액션은 운영자 커넥터
+  // 엔드포인트에 실제 반영을 위임한다. 미설정이면 attempted=false라 아래
+  // pending 기록이 그대로 남고, 설정됐는데 실패하면 telegram과 동일하게
+  // failed 기록 + 502로 보고한다(반영 안 된 실행을 성공으로 표기하지 않음).
+  if (soarAction !== 'notify_telegram') {
+    const connectorResult = await executeSoarConnector(record, tenantId);
+    if (connectorResult.attempted && connectorResult.ok) {
+      record.connectorStatus = 'sent';
+    } else if (connectorResult.attempted) {
+      record.status = 'failed';
+      record.connectorStatus = 'failed';
+      try {
+        await getPersistStore().writeAudit(tenantId, {
+          actorEmail,
+          action: SOAR_AUDIT_ACTION_PREFIX,
+          target,
+          detail: { ...record, error: connectorResult.error ?? '' },
+        });
+      } catch (err) {
+        console.error('[soar/execute] 커넥터 실패 기록 감사 로그 기록 실패:', err);
+      }
+      void notifySoarExecution(buildSoarWebhookPayload(record, tenantId));
+      return {
+        outcome: 'failed',
+        error: connectorResult.error ?? 'SOAR 커넥터 실행에 실패했습니다.',
+        execution: record,
+      };
+    }
+  }
+
+  try {
+    await getPersistStore().writeAudit(tenantId, {
+      actorEmail,
+      action: SOAR_AUDIT_ACTION_PREFIX,
+      target,
+      detail: { ...record },
+    });
+  } catch (err) {
+    console.error('[soar/execute] 감사 로그 기록 실패:', err);
+    return { outcome: 'storage_error', error: 'SOAR 실행 기록을 저장하지 못했습니다.' };
+  }
+  void notifySoarExecution(buildSoarWebhookPayload(record, tenantId));
+  return { outcome: 'executed', execution: record };
+}
+
+/**
+ * SOAR 실행 요청 입력 검증 — /api/v1/soar/execute(단일 승인)와
+ * /api/v1/soar/requests(이중 승인 요청)가 동일 기준을 공유한다.
+ */
+function validateSoarExecutionInput(body: Record<string, unknown>):
+  | { ok: true; action: SoarAction; target: string; detectionId: string; note: string }
+  | { ok: false; error: string } {
+  const actionValue = body.action;
+  if (typeof actionValue !== 'string' || !SOAR_ALLOWED_ACTIONS.includes(actionValue as SoarAction)) {
+    return {
+      ok: false,
+      error: `action은 다음 중 하나여야 합니다: ${SOAR_ALLOWED_ACTIONS.join(', ')}.`,
+    };
+  }
+  const target = typeof body.target === 'string' ? body.target.trim() : '';
+  if (target.length < 1 || target.length > 256) {
+    return { ok: false, error: 'target은 1~256자 문자열이어야 합니다.' };
+  }
+
+  // [보안] 타깃 화이트리스트 검증 — IP/CIDR 외 문자열(커맨드 인젝션 시도)은 거부.
+  if (actionValue === 'block_ip' && !isValidIpOrCidr(target)) {
+    return { ok: false, error: 'block_ip 타깃은 유효한 IP 또는 CIDR이어야 합니다.' };
+  }
+  if (actionValue === 'isolate_subnet' && !isValidCidr(target)) {
+    return { ok: false, error: 'isolate_subnet 타깃은 유효한 CIDR여야 합니다(예: 10.0.0.0/24).' };
+  }
+
+  const detectionId =
+    typeof body.detectionId === 'string' ? body.detectionId.trim().slice(0, 128) : '';
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
+  return { ok: true, action: actionValue as SoarAction, target, detectionId, note };
+}
+
+// ---------------------------------------------------------------------------
+// [통합 파이프라인] SOAR 이중 승인(4-eyes) 요청 — audit_logs 재사용 영속화
+// ---------------------------------------------------------------------------
+
+/** 이중 승인 요청의 감사 로그 action 접두사 — loadAudit(actionPrefix) 필터와 일치. */
+const SOAR_REQUEST_AUDIT_ACTION_PREFIX = 'soar_request';
+
+const SOAR_REQUEST_STATUSES: readonly SoarRequestStatus[] = [
+  'PENDING_L1',
+  'PENDING_L2',
+  'EXECUTED',
+  'REJECTED',
+];
+
+function strOf(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function isSoarRequestStatus(value: unknown): value is SoarRequestStatus {
+  return typeof value === 'string' && SOAR_REQUEST_STATUSES.includes(value as SoarRequestStatus);
+}
+
+/** detail.execution → SoarExecutionRecord 방어적 검증. 계약과 다르면 null. */
+function parseSoarExecutionValue(value: unknown): SoarExecutionRecord | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const src = value as Record<string, unknown>;
+  const action = strOf(src.action);
+  if (!SOAR_ALLOWED_ACTIONS.includes(action as SoarAction)) return null;
+  const status = strOf(src.status);
+  const connectorStatus = strOf(src.connectorStatus);
+  return {
+    executionId: strOf(src.executionId),
+    action: action as SoarAction,
+    target: strOf(src.target),
+    detectionId: strOf(src.detectionId),
+    note: strOf(src.note),
+    status: status === 'failed' ? 'failed' : 'executed',
+    connectorStatus:
+      connectorStatus === 'sent' || connectorStatus === 'failed' ? connectorStatus : 'pending',
+    approvedBy: strOf(src.approvedBy),
+    executedAt: strOf(src.executedAt),
+  };
+}
+
+/**
+ * 감사 로그 행 → 이중 승인 요청 레코드 방어적 파싱.
+ * action/target이 계약과 다르면 폐기(null) — 존재하지 않는 값을 추측하지 않는다.
+ */
+function parseSoarRequestRow(row: AuditEntryRow): SoarRequestRecord | null {
+  const detail = row.detail;
+  const requestId = strOf(detail.requestId) || row.target;
+  if (!requestId) return null;
+  const action = strOf(detail.action);
+  if (!SOAR_ALLOWED_ACTIONS.includes(action as SoarAction)) return null;
+  if (!isSoarRequestStatus(detail.status)) return null;
+
+  const record: SoarRequestRecord = {
+    requestId,
+    action: action as SoarAction,
+    target: strOf(detail.target) || row.target,
+    detectionId: strOf(detail.detectionId),
+    note: strOf(detail.note),
+    status: detail.status,
+    createdBy: strOf(detail.createdBy),
+    createdAt: strOf(detail.createdAt) || row.createdAt,
+    version: Math.max(1, Math.floor(Number(detail.version) || 1)),
+    firstApproverId: strOf(detail.firstApproverId),
+    firstApproverEmail: strOf(detail.firstApproverEmail),
+    l1ApprovedAt: strOf(detail.l1ApprovedAt),
+    l2ApprovedAt: strOf(detail.l2ApprovedAt),
+    execution: parseSoarExecutionValue(detail.execution),
+    updatedAt: strOf(detail.updatedAt) || row.createdAt,
+  };
+  if (record.status === 'REJECTED') {
+    record.rejectedBy = strOf(detail.rejectedBy);
+    record.rejectReason = strOf(detail.rejectReason);
+    record.rejectedAt = strOf(detail.rejectedAt);
+  }
+  return record;
+}
+
+/** 테넌트의 이중 승인 요청 감사 행 전체(최신순) — 상태 재구성 공용 로더. */
+async function loadSoarRequestRows(tenantId: string): Promise<AuditEntryRow[]> {
+  return getPersistStore().loadAudit(tenantId, {
+    limit: 1000,
+    actionPrefix: SOAR_REQUEST_AUDIT_ACTION_PREFIX,
+  });
+}
+
+/** 특정 요청의 최신 상태 — 없으면 null. loadAudit는 최신순이므로 첫 히트가 최신. */
+async function loadLatestSoarRequest(
+  tenantId: string,
+  requestId: string
+): Promise<SoarRequestRecord | null> {
+  const rows = await loadSoarRequestRows(tenantId);
+  for (const row of rows) {
+    if (row.target !== requestId) continue;
+    const parsed = parseSoarRequestRow(row);
+    if (parsed && parsed.requestId === requestId) return parsed;
+  }
+  return null;
+}
+
+/** 테넌트의 모든 이중 승인 요청 최신 상태 목록(updatedAt 내림차순). */
+async function loadLatestSoarRequests(tenantId: string): Promise<SoarRequestRecord[]> {
+  const rows = await loadSoarRequestRows(tenantId);
+  const byId = new Map<string, SoarRequestRecord>();
+  for (const row of rows) {
+    const parsed = parseSoarRequestRow(row);
+    if (!parsed || byId.has(parsed.requestId)) continue; // 최신순 첫 행만 adopt
+    byId.set(parsed.requestId, parsed);
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.requestId.localeCompare(b.requestId)
+  );
 }
 
 /** [P0 트리아지 에이전트] 자동 트리아지 이력 — triage/alerts 응답 행. */
@@ -3191,154 +3508,39 @@ ${capecCatalog}
       return;
     }
 
-    const actionValue = body.action;
-    if (typeof actionValue !== 'string' || !SOAR_ALLOWED_ACTIONS.includes(actionValue as SoarAction)) {
-      res.status(400).json({
-        error: `action은 다음 중 하나여야 합니다: ${SOAR_ALLOWED_ACTIONS.join(', ')}.`,
-      });
-      return;
-    }
-    const soarAction = actionValue as SoarAction;
-
-    const target = typeof body.target === 'string' ? body.target.trim() : '';
-    if (target.length < 1 || target.length > 256) {
-      res.status(400).json({ error: 'target은 1~256자 문자열이어야 합니다.' });
+    const input = validateSoarExecutionInput(body);
+    if (!input.ok) {
+      res.status(400).json({ error: input.error });
       return;
     }
 
-    // [보안] 타깃 화이트리스트 검증 — IP/CIDR 외 문자열(커맨드 인젝션 시도)은 거부.
-    if (soarAction === 'block_ip' && !isValidIpOrCidr(target)) {
-      res.status(400).json({ error: 'block_ip 타깃은 유효한 IP 또는 CIDR이어야 합니다.' });
-      return;
-    }
-    if (soarAction === 'isolate_subnet' && !isValidCidr(target)) {
-      res.status(400).json({ error: 'isolate_subnet 타깃은 유효한 CIDR여야 합니다(예: 10.0.0.0/24).' });
-      return;
-    }
-
-    const detectionId =
-      typeof body.detectionId === 'string' ? body.detectionId.trim().slice(0, 128) : '';
-    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
-
-    const executionId = `soar-${randomUUID()}`;
-    const executedAt = new Date().toISOString();
-    let status: SoarExecutionStatus = 'executed';
-    let connectorStatus: SoarConnectorStatus = 'pending';
-
-    // notify_telegram: 실발송. 실패 시에도 'failed' 기록을 감사 로그에 남긴다(시도 흔적 보존).
-    if (soarAction === 'notify_telegram') {
-      const botToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
-      const chatId = process.env.TELEGRAM_CHAT_ID ?? '';
-      if (!botToken || !chatId) {
-        res.status(503).json({
-          ok: false,
-          error: '서버에 TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID 환경변수가 설정되지 않았습니다.',
-        });
+    // [통합 파이프라인] 실행 코어 — 이중 승인(approve-l2)과 동일한 의미를 공유한다.
+    const result = await runSoarActionExecution({
+      tenantId,
+      actorEmail: req.auth?.email ?? '',
+      action: input.action,
+      target: input.target,
+      detectionId: input.detectionId,
+      note: input.note,
+    });
+    switch (result.outcome) {
+      case 'executed':
+        res.json({ ok: true, execution: result.execution });
         return;
-      }
-      const text =
-        `[ThreatGraph SecOps] SOAR 경보 알림\n` +
-        `액션: ${soarAction}\n` +
-        `타깃: ${target}\n` +
-        (detectionId ? `탐지 ID: ${detectionId}\n` : '') +
-        (note ? `메모: ${note}\n` : '') +
-        `승인자: ${req.auth?.email ?? 'unknown'}\n` +
-        `실행 시각: ${executedAt}`;
-      const result = await sendTelegramMessage({ botToken, chatId }, text);
-      if (result.ok) {
-        connectorStatus = 'sent';
-      } else {
-        status = 'failed';
-        connectorStatus = 'failed';
-        const failedRecord: SoarExecutionRecord = {
-          executionId,
-          action: soarAction,
-          target,
-          detectionId,
-          note,
-          status,
-          connectorStatus,
-          approvedBy: req.auth?.email ?? '',
-          executedAt,
-        };
-        try {
-          await getPersistStore().writeAudit(tenantId, {
-            actorEmail: req.auth?.email ?? '',
-            action: SOAR_AUDIT_ACTION_PREFIX,
-            target,
-            detail: { ...failedRecord, error: result.error ?? '' },
-          });
-        } catch (err) {
-          console.error('[soar/execute] 실패 기록 감사 로그 기록 실패:', err);
-        }
-        void notifySoarExecution(buildSoarWebhookPayload(failedRecord, tenantId));
+      case 'failed':
         res.status(502).json({
           ok: false,
-          error: result.error ?? 'Telegram 전송에 실패했습니다.',
-          execution: failedRecord,
+          error: result.error,
+          execution: result.execution,
         });
         return;
-      }
-    }
-
-    // [F08] 감사 로그 재사용 — SOAR 실행 기록. 쓰기가 실패하면 성공 응답하지 않는다(정직성).
-    const record: SoarExecutionRecord = {
-      executionId,
-      action: soarAction,
-      target,
-      detectionId,
-      note,
-      status,
-      connectorStatus,
-      approvedBy: req.auth?.email ?? '',
-      executedAt,
-    };
-
-    // [Phase 2] 실커넥터 어댑터 — notify_telegram 외 액션은 운영자 커넥터
-    // 엔드포인트에 실제 반영을 위임한다. 미설정이면 attempted=false라 아래
-    // pending 기록이 그대로 남고, 설정됐는데 실패하면 telegram과 동일하게
-    // failed 기록 + 502로 보고한다(반영 안 된 실행을 성공으로 표기하지 않음).
-    if (soarAction !== 'notify_telegram') {
-      const connectorResult = await executeSoarConnector(record, tenantId);
-      if (connectorResult.attempted && connectorResult.ok) {
-        record.connectorStatus = 'sent';
-      } else if (connectorResult.attempted) {
-        record.status = 'failed';
-        record.connectorStatus = 'failed';
-        try {
-          await getPersistStore().writeAudit(tenantId, {
-            actorEmail: req.auth?.email ?? '',
-            action: SOAR_AUDIT_ACTION_PREFIX,
-            target,
-            detail: { ...record, error: connectorResult.error ?? '' },
-          });
-        } catch (err) {
-          console.error('[soar/execute] 커넥터 실패 기록 감사 로그 기록 실패:', err);
-        }
-        void notifySoarExecution(buildSoarWebhookPayload(record, tenantId));
-        res.status(502).json({
-          ok: false,
-          error: connectorResult.error ?? 'SOAR 커넥터 실행에 실패했습니다.',
-          execution: record,
-        });
+      case 'unavailable':
+        res.status(503).json({ ok: false, error: result.error });
         return;
-      }
+      case 'storage_error':
+        res.status(500).json({ error: result.error });
+        return;
     }
-
-    try {
-      await getPersistStore().writeAudit(tenantId, {
-        actorEmail: req.auth?.email ?? '',
-        action: SOAR_AUDIT_ACTION_PREFIX,
-        target,
-        detail: { ...record },
-      });
-    } catch (err) {
-      console.error('[soar/execute] 감사 로그 기록 실패:', err);
-      res.status(500).json({ error: 'SOAR 실행 기록을 저장하지 못했습니다.' });
-      return;
-    }
-    void notifySoarExecution(buildSoarWebhookPayload(record, tenantId));
-    res.json({ ok: true, execution: record });
   });
 
   // SOAR 실행 이력 조회 — 모든 인증 역할 가능(읽기 전용, 테넌트 스코프 강제).
@@ -3364,6 +3566,276 @@ ${capecCatalog}
       res.status(500).json({ error: 'SOAR 실행 이력을 불러오지 못했습니다.' });
     }
   });
+
+  // =========================================================================
+  // [통합 파이프라인] SOAR 이중 승인(4-eyes) 요청 워크플로
+  // 생성(PENDING_L1) → approve-l1(analyst/admin/responder, PENDING_L2) →
+  // approve-l2(admin/responder, 4-eyes 강제: L1 승인자와 다른 사람 → EXECUTED).
+  // 영속화는 audit_logs 재사용(action='soar_request', target=requestId),
+  // 상태가 바뀔 때마다 version+1로 append한다(최신순 첫 행 = 최신 상태).
+  // =========================================================================
+
+  /** 요청 ID 경로 파라미터 검증 — 1~128자, 제어문자 금지(인젝션 표면 차단). */
+  function isValidRequestIdParam(value: unknown): value is string {
+    return typeof value === 'string' && value.length >= 1 && value.length <= 128 && !/[\u0000-\u001f]/.test(value);
+  }
+
+  /** 이중 승인 요청 상태 전이 기록 — audit append 실패 시 500(정직성). */
+  async function persistSoarRequestState(
+    tenantId: string,
+    actorEmail: string,
+    record: SoarRequestRecord
+  ): Promise<{ ok: true } | { ok: false }> {
+    try {
+      await getPersistStore().writeAudit(tenantId, {
+        actorEmail,
+        action: SOAR_REQUEST_AUDIT_ACTION_PREFIX,
+        target: record.requestId,
+        detail: { ...record },
+      });
+      return { ok: true };
+    } catch (err) {
+      console.error('[soar/requests] 상태 기록 감사 로그 기록 실패:', err);
+      return { ok: false };
+    }
+  }
+
+  // 요청 생성 — 모든 인증 역할 가능(제안은 넓게, 실행은 이중 승인 게이트로 통제).
+  app.post('/api/v1/soar/requests', async (req, res) => {
+    const tenantId = tenantIdOf(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    const input = validateSoarExecutionInput(body);
+    if (!input.ok) {
+      res.status(400).json({ error: input.error });
+      return;
+    }
+
+    const requestId = `soarreq-${randomUUID()}`;
+    const nowIso = new Date().toISOString();
+    const record: SoarRequestRecord = {
+      requestId,
+      action: input.action,
+      target: input.target,
+      detectionId: input.detectionId,
+      note: input.note,
+      status: 'PENDING_L1',
+      createdBy: req.auth?.email ?? '',
+      createdAt: nowIso,
+      version: 1,
+      firstApproverId: '',
+      firstApproverEmail: '',
+      l1ApprovedAt: '',
+      l2ApprovedAt: '',
+      execution: null,
+      updatedAt: nowIso,
+    };
+
+    const persisted = await persistSoarRequestState(tenantId, record.createdBy, record);
+    if (!persisted.ok) {
+      res.status(500).json({ error: 'SOAR 승인 요청을 저장하지 못했습니다.' });
+      return;
+    }
+    res.status(201).json({ ok: true, request: record });
+  });
+
+  // 이중 승인 요청 대기열 조회 — 모든 인증 역할 가능(읽기 전용, 테넌트 스코프 강제).
+  app.get('/api/v1/soar/requests', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      const requests = await loadLatestSoarRequests(tenantId);
+      res.json({ requests });
+    } catch (err) {
+      console.error('[soar/requests] 조회 실패:', err);
+      res.status(500).json({ error: 'SOAR 승인 요청 목록을 불러오지 못했습니다.' });
+    }
+  });
+
+  // L1(1차) 승인 — analyst/admin/responder. PENDING_L1 → PENDING_L2.
+  app.post(
+    '/api/v1/soar/requests/:requestId/approve-l1',
+    requireRole('analyst', 'admin', 'responder'),
+    async (req, res) => {
+      const tenantId = tenantIdOf(req);
+      const requestId = req.params.requestId;
+      if (!isValidRequestIdParam(requestId)) {
+        res.status(400).json({ error: '요청 ID가 올바르지 않습니다.' });
+        return;
+      }
+      let existing: SoarRequestRecord | null;
+      try {
+        existing = await loadLatestSoarRequest(tenantId, requestId);
+      } catch (err) {
+        console.error('[soar/requests] approve-l1 조회 실패:', err);
+        res.status(500).json({ error: '승인 요청을 불러오지 못했습니다.' });
+        return;
+      }
+      if (!existing) {
+        res.status(404).json({ error: '승인 요청을 찾을 수 없습니다.' });
+        return;
+      }
+      if (existing.status !== 'PENDING_L1') {
+        res.status(409).json({
+          error: `현재 상태(${existing.status})에서는 L1 승인할 수 없습니다.`,
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updated: SoarRequestRecord = {
+        ...existing,
+        status: 'PENDING_L2',
+        firstApproverId: req.auth?.userId ?? '',
+        firstApproverEmail: req.auth?.email ?? '',
+        l1ApprovedAt: nowIso,
+        version: existing.version + 1,
+        updatedAt: nowIso,
+      };
+      const persisted = await persistSoarRequestState(tenantId, updated.firstApproverEmail, updated);
+      if (!persisted.ok) {
+        res.status(500).json({ error: 'L1 승인 기록을 저장하지 못했습니다.' });
+        return;
+      }
+      res.json({ ok: true, request: updated });
+    }
+  );
+
+  // L2(2차) 승인 — admin/responder + 4-eyes 강제(403): L1 승인자와 동일인 불가.
+  // 실행은 runSoarActionExecution 코어로 위임 — 실패 시 상태 무변경(PENDING_L2 유지,
+  // 다른 L2 승인자가 재시도 가능), 성공 시 soar_executed 기록 후 EXECUTED로 전이.
+  app.post(
+    '/api/v1/soar/requests/:requestId/approve-l2',
+    requireRole('admin', 'responder'),
+    async (req, res) => {
+      const tenantId = tenantIdOf(req);
+      const requestId = req.params.requestId;
+      if (!isValidRequestIdParam(requestId)) {
+        res.status(400).json({ error: '요청 ID가 올바르지 않습니다.' });
+        return;
+      }
+      let existing: SoarRequestRecord | null;
+      try {
+        existing = await loadLatestSoarRequest(tenantId, requestId);
+      } catch (err) {
+        console.error('[soar/requests] approve-l2 조회 실패:', err);
+        res.status(500).json({ error: '승인 요청을 불러오지 못했습니다.' });
+        return;
+      }
+      if (!existing) {
+        res.status(404).json({ error: '승인 요청을 찾을 수 없습니다.' });
+        return;
+      }
+      if (existing.status !== 'PENDING_L2') {
+        res.status(409).json({
+          error: `현재 상태(${existing.status})에서는 L2 승인할 수 없습니다.`,
+        });
+        return;
+      }
+
+      // [보안·4-eyes] 2차 승인자는 1차(L1) 승인자와 달라야 한다 — 서버에서 강제.
+      const approverId = req.auth?.userId ?? '';
+      if (!approverId || approverId === existing.firstApproverId) {
+        res.status(403).json({
+          error: '이중 승인(4-eyes) 원칙 위반: 2차(L2) 승인자는 1차(L1) 승인자와 동일인일 수 없습니다.',
+        });
+        return;
+      }
+
+      const result = await runSoarActionExecution({
+        tenantId,
+        actorEmail: req.auth?.email ?? '',
+        action: existing.action,
+        target: existing.target,
+        detectionId: existing.detectionId,
+        note: existing.note,
+      });
+      if (result.outcome !== 'executed') {
+        // 실행 실패/전제 미비 — 요청 상태는 PENDING_L2 유지(재시도 가능).
+        if (result.outcome === 'failed') {
+          res.status(502).json({ ok: false, error: result.error, execution: result.execution });
+          return;
+        }
+        if (result.outcome === 'unavailable') {
+          res.status(503).json({ ok: false, error: result.error });
+          return;
+        }
+        res.status(500).json({ error: result.error });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updated: SoarRequestRecord = {
+        ...existing,
+        status: 'EXECUTED',
+        l2ApprovedAt: nowIso,
+        execution: result.execution,
+        version: existing.version + 1,
+        updatedAt: nowIso,
+      };
+      const persisted = await persistSoarRequestState(tenantId, updated.firstApproverEmail, updated);
+      if (!persisted.ok) {
+        // 실행(soar_executed)은 이미 기록됐다 — 승인 전이 기록 실패를 숨기지 않는다.
+        res.status(500).json({ error: 'L2 승인 기록을 저장하지 못했습니다.' });
+        return;
+      }
+      res.json({ ok: true, request: updated });
+    }
+  );
+
+  // 반려 — analyst/admin/responder. PENDING_L1/PENDING_L2에서만 가능.
+  app.post(
+    '/api/v1/soar/requests/:requestId/reject',
+    requireRole('analyst', 'admin', 'responder'),
+    async (req, res) => {
+      const tenantId = tenantIdOf(req);
+      const requestId = req.params.requestId;
+      if (!isValidRequestIdParam(requestId)) {
+        res.status(400).json({ error: '요청 ID가 올바르지 않습니다.' });
+        return;
+      }
+      let existing: SoarRequestRecord | null;
+      try {
+        existing = await loadLatestSoarRequest(tenantId, requestId);
+      } catch (err) {
+        console.error('[soar/requests] reject 조회 실패:', err);
+        res.status(500).json({ error: '승인 요청을 불러오지 못했습니다.' });
+        return;
+      }
+      if (!existing) {
+        res.status(404).json({ error: '승인 요청을 찾을 수 없습니다.' });
+        return;
+      }
+      if (existing.status !== 'PENDING_L1' && existing.status !== 'PENDING_L2') {
+        res.status(409).json({
+          error: `현재 상태(${existing.status})에서는 반려할 수 없습니다.`,
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+      const nowIso = new Date().toISOString();
+      const updated: SoarRequestRecord = {
+        ...existing,
+        status: 'REJECTED',
+        rejectedBy: `${req.auth?.email ?? ''}(${req.auth?.userId ?? ''})`,
+        rejectReason: reason,
+        rejectedAt: nowIso,
+        version: existing.version + 1,
+        updatedAt: nowIso,
+      };
+      const persisted = await persistSoarRequestState(
+        tenantId,
+        req.auth?.email ?? '',
+        updated
+      );
+      if (!persisted.ok) {
+        res.status(500).json({ error: '반려 기록을 저장하지 못했습니다.' });
+        return;
+      }
+      res.json({ ok: true, request: updated });
+    }
+  );
 
   // [P2 자율 응답 엔진] 사후 리뷰 큐 — GET /api/v1/agent/auto-responses
   // 킬스위치/드라이런/예산 한도로 자동 실행(또는 의도 기록)된 내역을 노출한다.
@@ -3394,6 +3866,364 @@ ${capecCatalog}
   });
 
   // =========================================================================
+  // [통합 파이프라인] 보안 인시던트 조회 — GET /api/v1/incidents
+  // 킬체인 상관분석기가 승격시킨 인시던트(audit_logs 'kill_chain_incident'
+  // 재구성, 최신 상태만). 읽기 전용 + 테넌트 스코프 강제.
+  // =========================================================================
+  app.get('/api/v1/incidents', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      const incidents = await loadLatestIncidentRecords(tenantId);
+      res.json({ incidents });
+    } catch (err) {
+      console.error('[incidents] 조회 실패:', err);
+      res.status(500).json({ error: '보안 인시던트를 불러오지 못했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [통합 파이프라인] 보안 온톨로지 추적 — GET /api/v1/ontology/trace
+  // STIX 2.1/ATT&CK/CAPEC/CVE/CWE/Sigma 카탈로그 커버리지 + 테넌트 이벤트 내
+  // 관측 집계. 읽기 전용 + 테넌트 스코프 강제(loadEvents는 세션 테넌트만 반환).
+  // =========================================================================
+  app.get('/api/v1/ontology/trace', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      const stored = await getPersistStore().loadEvents(tenantId);
+
+      const tacticCounts = new Map<string, number>();
+      const techniqueCounts = new Map<string, number>();
+      const capecCounts = new Map<string, number>();
+      const cweCounts = new Map<string, number>();
+      const sigmaCounts = new Map<string, number>();
+      for (const entry of stored) {
+        if (!isAnalyzedEventPayload(entry.payload)) continue;
+        const p = entry.payload;
+        if (p.tacticId && p.tacticId !== 'UNKNOWN') {
+          tacticCounts.set(p.tacticId, (tacticCounts.get(p.tacticId) ?? 0) + 1);
+        }
+        if (p.attackId && p.attackId !== 'UNKNOWN') {
+          techniqueCounts.set(p.attackId, (techniqueCounts.get(p.attackId) ?? 0) + 1);
+        }
+        if (p.capecId && p.capecId !== 'UNKNOWN') {
+          capecCounts.set(p.capecId, (capecCounts.get(p.capecId) ?? 0) + 1);
+        }
+        if (p.cweId && p.cweId !== 'UNKNOWN') {
+          cweCounts.set(p.cweId, (cweCounts.get(p.cweId) ?? 0) + 1);
+        }
+        if (p.sigmaRuleId) {
+          sigmaCounts.set(p.sigmaRuleId, (sigmaCounts.get(p.sigmaRuleId) ?? 0) + 1);
+        }
+      }
+
+      // CVE 관측은 CWE 역방향 매핑(CVE.cweId === 이벤트 cweId)으로 집계한다.
+      const observedFrom = <T extends { id: string }>(
+        catalog: readonly T[],
+        counts: Map<string, number>,
+        labelKo: (item: T) => string
+      ) =>
+        catalog.map((item) => ({
+          id: item.id,
+          labelKo: labelKo(item),
+          eventCount: counts.get(item.id) ?? 0,
+        }));
+
+      res.json({
+        generatedAt: new Date().toISOString(),
+        specVersion: '2.1',
+        catalog: {
+          tactics: ATTACK_TACTICS.length,
+          techniques: ATTACK_TECHNIQUES.length,
+          capec: CAPEC_PATTERNS.length,
+          cwe: CWE_WEAKNESSES.length,
+          cve: CVE_RECORDS.length,
+          sigma: SIGMA_RULES.length,
+        },
+        observed: {
+          tactics: observedFrom(ATTACK_TACTICS, tacticCounts, (t) => t.nameKo),
+          techniques: observedFrom(ATTACK_TECHNIQUES, techniqueCounts, (t) => t.nameKo),
+          capec: observedFrom(CAPEC_PATTERNS, capecCounts, (c) => c.nameKo),
+          cwe: observedFrom(CWE_WEAKNESSES, cweCounts, (w) => w.nameKo),
+          cve: observedFrom(CVE_RECORDS, cweCounts, (v) => v.title),
+          sigma: observedFrom(SIGMA_RULES, sigmaCounts, (r) => r.title),
+        },
+        // STIX 2.1 검증: 생성 번들을 직렬화→역파싱해 카탈로그 일관성을 확인한다.
+        stix: parseStixBundle(JSON.stringify(generateSampleStixBundle())),
+      });
+    } catch (err) {
+      console.error('[ontology/trace] 조회 실패:', err);
+      res.status(500).json({ error: '온톨로지 추적 정보를 불러오지 못했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [통합 파이프라인] 5단계 공격 체인 — GET /api/v1/ontology/chain/:eventId
+  // IP → 자산 → userName → ATT&CK 전술 → CWE_weakness + CAPEC/CVE/STIX 2.1.
+  // 테넌트 스코프 이벤트 조회(loadEvents)로 IDOR를 차단한다.
+  // =========================================================================
+  app.get('/api/v1/ontology/chain/:eventId', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      const eventId = req.params.eventId;
+      if (typeof eventId !== 'string' || eventId.length === 0 || eventId.length > 128) {
+        res.status(400).json({ error: '이벤트 ID가 올바르지 않습니다.' });
+        return;
+      }
+      const stored = await getPersistStore().loadEvents(tenantId);
+      const entry = stored.find((item) => item.id === eventId);
+      if (!entry || !isAnalyzedEventPayload(entry.payload)) {
+        // 테넌트 격리: 존재하지만 남의 테넌트인 이벤트도 404로 동일 응답(열거 방지).
+        res.status(404).json({ error: '이벤트를 찾을 수 없습니다.' });
+        return;
+      }
+      const event = entry.payload;
+
+      const technique = ATTACK_TECHNIQUES.find((t) => t.id === event.attackId) ?? null;
+      const tactic = ATTACK_TACTICS.find((t) => t.id === event.tacticId) ?? null;
+      const capec = CAPEC_PATTERNS.find((c) => c.id === event.capecId) ?? null;
+      const weakness = CWE_WEAKNESSES.find((w) => w.id === event.cweId) ?? null;
+      // 관련 CVE는 CWE 역방향 매핑(동일 CWE를 참조하는 CVE)으로 산출한다.
+      const cves = CVE_RECORDS.filter((v) => v.cweId === event.cweId);
+
+      const chain: OntologyChainStep[] = [
+        {
+          step: 1,
+          kind: 'source_ip',
+          labelKo: '공격원 IP',
+          value: event.sourceIp,
+          detailKo: `공격 시작 지점 — ${event.sourceIp}`,
+        },
+        {
+          step: 2,
+          kind: 'target_asset',
+          labelKo: '표적 자산',
+          value: event.assetId || event.dstIp || 'asset-unknown',
+          detailKo: `피격 자산 ${event.targetAssetName || event.dstIp || event.assetId || '미상'}`,
+        },
+        {
+          step: 3,
+          kind: 'user',
+          labelKo: '사용자',
+          value: event.userName || '미추출',
+          detailKo: event.userName
+            ? `행위 계정 ${event.userName}(원본 로그 user.name 추출)`
+            : '원본 로그에서 user.name을 추출하지 못함(에이전트리스 파싱 한계)',
+        },
+        {
+          step: 4,
+          kind: 'attack_technique',
+          labelKo: 'ATT&CK 전술/기법',
+          value: event.attackId,
+          detailKo:
+            technique || tactic
+              ? `${event.attackId}${technique ? ` — ${technique.nameKo}` : ''}${tactic ? ` (전술: ${tactic.nameKo})` : ''}`
+              : `${event.attackId} — 카탈로그 미등록 기법`,
+        },
+        {
+          step: 5,
+          kind: 'weakness',
+          labelKo: '약점(CWE)',
+          value: event.cweId,
+          detailKo: weakness ? `${event.cweId} — ${weakness.nameKo}` : `${event.cweId} — 카탈로그 미등록 CWE`,
+        },
+      ];
+
+      // 이벤트 관련 STIX 2.1 개체 부분 집합 — 카탈로그에 실재하는 개체만 포함한다.
+      const stixObjects: Array<Record<string, unknown>> = [];
+      if (technique) {
+        stixObjects.push({
+          type: 'attack-pattern',
+          spec_version: '2.1',
+          id: `attack-pattern--${technique.id.toLowerCase()}`,
+          name: technique.name,
+          description: technique.descriptionKo,
+          kill_chain_phases: tactic
+            ? [
+                {
+                  kill_chain_name: 'mitre-attack',
+                  phase_name: tactic.shortName,
+                },
+              ]
+            : undefined,
+          external_references: [{ source_name: 'mitre-attack', external_id: technique.id }],
+        });
+      }
+      if (capec) {
+        stixObjects.push({
+          type: 'attack-pattern',
+          spec_version: '2.1',
+          id: `attack-pattern--${capec.id.toLowerCase()}`,
+          name: capec.name,
+          description: capec.descriptionKo,
+          external_references: [
+            { source_name: 'capec', external_id: capec.id },
+            ...capec.cweIds.map((cid) => ({ source_name: 'cwe', external_id: cid })),
+          ],
+        });
+      }
+      if (technique && capec) {
+        stixObjects.push({
+          type: 'relationship',
+          spec_version: '2.1',
+          id: `relationship--${technique.id.toLowerCase()}-${capec.id.toLowerCase()}`,
+          relationship_type: technique.mappingStatus === 'llm-inferred' ? 'inferred-from' : 'related-to',
+          source_ref: `attack-pattern--${technique.id.toLowerCase()}`,
+          target_ref: `attack-pattern--${capec.id.toLowerCase()}`,
+        });
+      }
+      if (weakness) {
+        stixObjects.push({
+          type: 'weakness',
+          spec_version: '2.1',
+          id: `weakness--${weakness.id.toLowerCase()}`,
+          name: weakness.name,
+          description: weakness.remediationKo,
+          external_references: [{ source_name: 'cwe', external_id: weakness.id }],
+        });
+      }
+      for (const cve of cves) {
+        stixObjects.push({
+          type: 'vulnerability',
+          spec_version: '2.1',
+          id: `vulnerability--${cve.id.toLowerCase()}`,
+          name: cve.id,
+          description: cve.title,
+          external_references: [{ source_name: 'cve', external_id: cve.id }],
+        });
+        if (weakness) {
+          stixObjects.push({
+            type: 'relationship',
+            spec_version: '2.1',
+            id: `relationship--exp-${cve.id.toLowerCase()}`,
+            relationship_type: 'exploits-weakness',
+            source_ref: `vulnerability--${cve.id.toLowerCase()}`,
+            target_ref: `weakness--${weakness.id.toLowerCase()}`,
+          });
+        }
+      }
+
+      res.json({
+        eventId: event.id,
+        timestamp: event.timestamp,
+        sourceIp: event.sourceIp,
+        chain,
+        // 카탈로그 미등록 CAPEC은 빈 배열(정직 표기 — 추측 매핑 금지).
+        capec: capec ? [capec] : [],
+        cve: cves,
+        stix: { specVersion: '2.1', objects: stixObjects },
+      });
+    } catch (err) {
+      console.error('[ontology/chain] 조회 실패:', err);
+      res.status(500).json({ error: '공격 체인을 불러오지 못했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [통합 파이프라인] DevSecOps 위협 모델링 게이트 — POST /api/v1/threat-modeling/gate
+  // 기술 스택 + CWE 목록 → Sigma 탐지/SAST 게이트 규칙 파생 → PASS/FAIL.
+  // 판정: 파생된 통제가 전 CWE를 커버하면 PASS, 하나라도 공백이면 FAIL(gaps 참조).
+  // =========================================================================
+  app.post('/api/v1/threat-modeling/gate', requireRole('admin', 'analyst'), async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    // [보안] 경계 스키마 검증 — 타입/크기/형식 실패는 400(추측 기본값 금지).
+    const techStackRaw = body.techStack;
+    if (!Array.isArray(techStackRaw) || techStackRaw.length < 1 || techStackRaw.length > 20) {
+      res.status(400).json({ error: 'techStack은 1~20개 항목의 배열이어야 합니다.' });
+      return;
+    }
+    const techStack: string[] = [];
+    for (const item of techStackRaw) {
+      if (typeof item !== 'string') {
+        res.status(400).json({ error: 'techStack 항목은 모두 문자열이어야 합니다.' });
+        return;
+      }
+      const trimmed = item.trim();
+      if (trimmed.length < 1 || trimmed.length > 64) {
+        res.status(400).json({ error: 'techStack 각 항목은 1~64자여야 합니다.' });
+        return;
+      }
+      techStack.push(trimmed);
+    }
+
+    const cweIdsRaw = body.cweIds;
+    if (!Array.isArray(cweIdsRaw) || cweIdsRaw.length < 1 || cweIdsRaw.length > 50) {
+      res.status(400).json({ error: 'cweIds는 1~50개 항목의 배열이어야 합니다.' });
+      return;
+    }
+    const cweIds: string[] = [];
+    for (const item of cweIdsRaw) {
+      if (typeof item !== 'string' || !/^CWE-\d{1,7}$/.test(item.trim().toUpperCase())) {
+        res.status(400).json({ error: "cweIds 형식은 'CWE-<숫자>'여야 합니다(예: CWE-89)." });
+        return;
+      }
+      const normalized = item.trim().toUpperCase();
+      if (!cweIds.includes(normalized)) cweIds.push(normalized);
+    }
+
+    const rules: ThreatModelingGateRule[] = [];
+    const gaps: ThreatModelingGateGap[] = [];
+    for (const cweId of cweIds) {
+      const sigmaRules = SIGMA_RULES.filter((rule) => rule.cweId === cweId);
+      const weakness = CWE_WEAKNESSES.find((item) => item.id === cweId);
+
+      // Sigma 파생 — 로그 탐지 통제(관제 파이프라인에 즉시 반영 가능).
+      for (const sigma of sigmaRules) {
+        rules.push({
+          ruleId: sigma.id,
+          kind: 'sigma',
+          sourceId: sigma.id,
+          title: sigma.title,
+          level: sigma.level,
+          descriptionKo: sigma.descriptionKo,
+          yamlSnippet: sigma.yamlSnippet,
+        });
+      }
+      // SAST 파생 — CWE 카탈로그의 devsecops 게이트/수정 예시를 코드 게이트로 승격.
+      if (weakness) {
+        rules.push({
+          ruleId: `SAST-${cweId}`,
+          kind: 'sast',
+          sourceId: cweId,
+          title: `${cweId} SAST 게이트 — ${weakness.nameKo}`,
+          descriptionKo: weakness.descriptionKo,
+          remediationKo: weakness.remediationKo,
+          codeExampleFix: weakness.codeExampleFix,
+        });
+      }
+
+      if (sigmaRules.length === 0) {
+        gaps.push({
+          cweId,
+          reasonKo: 'Sigma 탐지 규칙이 파생되지 않았습니다 — 관제 탐지 통제가 공백입니다.',
+        });
+      }
+      if (!weakness) {
+        gaps.push({
+          cweId,
+          reasonKo: 'SAST/devsecops 게이트가 파생되지 않았습니다 — CWE 취약점 카탈로그에 미등록입니다.',
+        });
+      }
+    }
+
+    const result = gaps.length === 0 ? 'PASS' : 'FAIL';
+    const summaryKo =
+      result === 'PASS'
+        ? `평가 대상 ${techStack.join(', ')} 스택의 CWE ${cweIds.length}건이 Sigma+SAST 통제 모두에 커버됩니다(PASS).`
+        : `CWE ${cweIds.length}건 중 ${gaps.length}개 공백이 발견되어 FAIL입니다 — gaps의 미등록 CWE에 대한 통제 등록이 필요합니다.`;
+
+    res.json({
+      result,
+      evaluatedAt: new Date().toISOString(),
+      techStack,
+      cweIds,
+      rules,
+      gaps,
+      summaryKo,
+    });
+  });
+
+  // =========================================================================
   // [Phase 1] 6단계 파이프라인 상태 — GET /api/v1/pipeline/status
   // ingest(수집)/api/storage/visualize/insight/response 집계 + LLM 분석 진단.
   // 대시보드 상단 파이프라인 상태 바(PipelineStatusBar)의 데이터 소스.
@@ -3402,9 +4232,12 @@ ${capecCatalog}
     try {
       const tenantId = tenantIdOf(req);
       const store = getPersistStore();
-      const [stored, auditRows] = await Promise.all([
+      const [stored, auditRows, incidentStates, soarRequestRows] = await Promise.all([
         store.loadEvents(tenantId),
         store.loadAudit(tenantId, { limit: 1000, actionPrefix: SOAR_AUDIT_ACTION_PREFIX }),
+        // [통합 파이프라인] 킬체인 승격 인시던트 + 이중 승인 대기열 집계(audit 재사용 영속화).
+        loadLatestIncidentStates(tenantId),
+        store.loadAudit(tenantId, { limit: 1000, actionPrefix: SOAR_REQUEST_AUDIT_ACTION_PREFIX }),
       ]);
 
       const now = Date.now();
@@ -3428,6 +4261,28 @@ ${capecCatalog}
       for (const row of auditRows) {
         const ts = Date.parse(row.createdAt);
         if (Number.isFinite(ts) && ts >= dayAgo) soarLast24h += 1;
+      }
+
+      // [통합 파이프라인] 인시던트 집계 — updatedAt 기준 24h 신규/갱신.
+      const incidentsTotal = incidentStates.length;
+      let incidentsLast24h = 0;
+      for (const state of incidentStates) {
+        const ts = Date.parse(state.record.updatedAt);
+        if (Number.isFinite(ts) && ts >= dayAgo) incidentsLast24h += 1;
+      }
+
+      // [통합 파이프라인] 이중 승인 대기열 — 요청별 최신 상태(최신순 첫 행) 기준.
+      const pendingByRequest = new Map<string, SoarRequestRecord>();
+      for (const row of soarRequestRows) {
+        const parsed = parseSoarRequestRow(row);
+        if (!parsed || pendingByRequest.has(parsed.requestId)) continue;
+        pendingByRequest.set(parsed.requestId, parsed);
+      }
+      let pendingL1 = 0;
+      let pendingL2 = 0;
+      for (const record of pendingByRequest.values()) {
+        if (record.status === 'PENDING_L1') pendingL1 += 1;
+        else if (record.status === 'PENDING_L2') pendingL2 += 1;
       }
 
       const llmConfig = getLlmConfig(tenantId);
@@ -3489,6 +4344,8 @@ ${capecCatalog}
         stages,
         events: { total: eventsTotal, last24h: eventsLast24h },
         soar: { total: auditRows.length, last24h: soarLast24h },
+        incidents: { total: incidentsTotal, last24h: incidentsLast24h },
+        soarApprovals: { pendingL1, pendingL2 },
         analysis: {
           llmEnabled: llmConfig.enabled,
           dailyLimit: llmConfig.dailyLimit,

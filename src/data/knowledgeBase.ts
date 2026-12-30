@@ -1748,6 +1748,8 @@ export function computeKillChains(
       capecId: e.capecId,
       eventId: e.id,
       timestamp: e.timestamp,
+      // [통합 파이프라인] 5단계 체인의 userName 노드 — 미추출 이벤트는 undefined.
+      userName: e.userName,
     }));
 
     // 종합 점수: 흐름 이벤트의 기여 점수(단일 엔진 산출 assetRiskScore) 평균에

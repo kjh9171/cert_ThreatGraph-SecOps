@@ -1,5 +1,7 @@
 /**
  * [Phase 1] SOAR 실행 API 클라이언트 — POST /api/v1/soar/execute · GET /api/v1/soar/executions 래퍼.
+ * [통합 파이프라인] 이중 승인(4-eyes) 요청 워크플로 — POST /api/v1/soar/requests
+ * · approve-l1/approve-l2/reject · GET /api/v1/soar/requests 래퍼를 함께 제공한다.
  *
  * - 응답 shape는 방어적으로 파싱한다(알 수 없는 필드는 정규화하거나 레코드 자체를 폐기).
  * - 서버 오류 메시지(SecOpsApiError.error)는 그대로 사용자 토스트에 노출된다.
@@ -12,6 +14,8 @@ import type {
   SoarExecutionRecord,
   SoarExecutionStatus,
   SoarExecuteRequest,
+  SoarRequestRecord,
+  SoarRequestStatus,
 } from '../types/security';
 
 /** SOAR 액션 허용목록 — 서버 SOAR_ALLOWED_ACTIONS와 동일. */
@@ -196,4 +200,154 @@ export async function fetchSoarExecutions(limit = 20): Promise<SoarExecutionReco
     if (parsed) records.push(parsed);
   }
   return records;
+}
+
+// ---------------------------------------------------------------------------
+// [통합 파이프라인] SOAR 이중 승인(4-eyes) 요청 클라이언트
+// 상태 머신: PENDING_L1 →(L1 승인)→ PENDING_L2 →(L2 승인, 4-eyes 강제)→ EXECUTED
+// ---------------------------------------------------------------------------
+
+const SOAR_REQUEST_STATUSES: readonly SoarRequestStatus[] = [
+  'PENDING_L1',
+  'PENDING_L2',
+  'EXECUTED',
+  'REJECTED',
+];
+
+export function isSoarRequestStatus(value: unknown): value is SoarRequestStatus {
+  return (
+    typeof value === 'string' &&
+    (SOAR_REQUEST_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+/** 상태 → 한국어 라벨(화면 표시 전용). */
+export const SOAR_REQUEST_STATUS_LABEL: Record<SoarRequestStatus, string> = {
+  PENDING_L1: '1차 승인 대기',
+  PENDING_L2: '2차 승인 대기',
+  EXECUTED: '실행 완료',
+  REJECTED: '반려됨',
+};
+
+/**
+ * 이중 승인 요청 레코드 방어적 파싱 — 서버 계약(requestId/action/status)이
+ * 맞지 않으면 null(폐기). execution은 선택 필드로 재파싱한다.
+ */
+function parseSoarRequestRecord(value: unknown): SoarRequestRecord | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const candidate = value as Record<string, unknown>;
+  const str = (field: string): string =>
+    typeof candidate[field] === 'string' ? (candidate[field] as string) : '';
+  const requestId = str('requestId');
+  if (!requestId || !isSoarAction(candidate.action) || !isSoarRequestStatus(candidate.status)) {
+    return null;
+  }
+  const executionRaw = candidate.execution;
+  const execution =
+    executionRaw === null || executionRaw === undefined
+      ? null
+      : parseSoarExecutionRecord(executionRaw);
+  const record: SoarRequestRecord = {
+    requestId,
+    action: candidate.action,
+    target: str('target'),
+    detectionId: str('detectionId'),
+    note: str('note'),
+    status: candidate.status,
+    createdBy: str('createdBy'),
+    createdAt: str('createdAt'),
+    version: Number.isFinite(candidate.version) ? Math.max(1, Math.floor(Number(candidate.version))) : 1,
+    firstApproverId: str('firstApproverId'),
+    firstApproverEmail: str('firstApproverEmail'),
+    l1ApprovedAt: str('l1ApprovedAt'),
+    l2ApprovedAt: str('l2ApprovedAt'),
+    execution,
+    updatedAt: str('updatedAt'),
+  };
+  if (record.status === 'REJECTED') {
+    record.rejectedBy = str('rejectedBy');
+    record.rejectReason = str('rejectReason');
+    record.rejectedAt = str('rejectedAt');
+  }
+  return record;
+}
+
+/** 이중 승인 요청 생성 — PENDING_L1로 대기열에 편입된다(실행은 아직 아님). */
+export async function createSoarRequest(input: {
+  action: SoarAction;
+  target: string;
+  detectionId?: string;
+  note?: string;
+}): Promise<SoarRequestRecord> {
+  const data = await secopsFetch<{ ok?: boolean; request?: unknown }>('/api/v1/soar/requests', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: input.action,
+      target: input.target,
+      detectionId: input.detectionId ?? '',
+      note: input.note ?? '',
+    }),
+  });
+  const record = parseSoarRequestRecord(data?.request);
+  if (!record) {
+    throw new SecOpsApiError(502, 'SOAR 승인 요청 응답 형식이 올바르지 않습니다.');
+  }
+  return record;
+}
+
+/** 이중 승인 요청 대기열 조회 — updatedAt 내림차순(서버 정렬). */
+export async function fetchSoarRequests(): Promise<SoarRequestRecord[]> {
+  const data = await secopsFetch<{ requests?: unknown }>('/api/v1/soar/requests');
+  if (!Array.isArray(data?.requests)) return [];
+  const records: SoarRequestRecord[] = [];
+  for (const item of data.requests) {
+    const parsed = parseSoarRequestRecord(item);
+    if (parsed) records.push(parsed);
+  }
+  return records;
+}
+
+/** L1(1차) 승인 — analyst/admin/responder. 실패 시 SecOpsApiError(서버 메시지 노출). */
+export async function approveSoarRequestL1(requestId: string): Promise<SoarRequestRecord> {
+  const data = await secopsFetch<{ ok?: boolean; request?: unknown }>(
+    `/api/v1/soar/requests/${encodeURIComponent(requestId)}/approve-l1`,
+    { method: 'POST' }
+  );
+  const record = parseSoarRequestRecord(data?.request);
+  if (!record) {
+    throw new SecOpsApiError(502, 'L1 승인 응답 형식이 올바르지 않습니다.');
+  }
+  return record;
+}
+
+/**
+ * L2(2차) 승인 — admin/responder. 서버가 4-eyes를 강제한다:
+ * L1 승인자와 동일인이면 403(SecOpsApiError로 노출).
+ */
+export async function approveSoarRequestL2(requestId: string): Promise<SoarRequestRecord> {
+  const data = await secopsFetch<{ ok?: boolean; request?: unknown }>(
+    `/api/v1/soar/requests/${encodeURIComponent(requestId)}/approve-l2`,
+    { method: 'POST' }
+  );
+  const record = parseSoarRequestRecord(data?.request);
+  if (!record) {
+    throw new SecOpsApiError(502, 'L2 승인 응답 형식이 올바르지 않습니다.');
+  }
+  return record;
+}
+
+/** 승인 요청 반려 — PENDING_L1/PENDING_L2에서만 가능. */
+export async function rejectSoarRequest(
+  requestId: string,
+  reason?: string
+): Promise<SoarRequestRecord> {
+  const data = await secopsFetch<{ ok?: boolean; request?: unknown }>(
+    `/api/v1/soar/requests/${encodeURIComponent(requestId)}/reject`,
+    { method: 'POST', body: JSON.stringify({ reason: reason ?? '' }) }
+  );
+  const record = parseSoarRequestRecord(data?.request);
+  if (!record) {
+    throw new SecOpsApiError(502, '반려 응답 형식이 올바르지 않습니다.');
+  }
+  return record;
 }

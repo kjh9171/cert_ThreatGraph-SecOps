@@ -147,6 +147,8 @@ export interface AnalyzedEvent {
   dstIp?: string;
   dstPort?: number;
   sourceIp: string;
+  /** [통합 파이프라인] user.name — 정규화가 원본 로그에서 추출(시드/기존 이벤트는 undefined) */
+  userName?: string;
   rawLog: string;
   attackId: string;
   tacticId: string;
@@ -252,11 +254,40 @@ export interface KillChainIncident {
     capecId: string;
     eventId: string;
     timestamp: string;
+    /** [통합 파이프라인] 5단계 체인의 userName 노드 — 미추출 이벤트는 undefined */
+    userName?: string;
   }[];
   compositeScore: number;
   severity: SeverityLevel;
   status: 'Active' | 'Investigating' | 'Contained';
   recommendedActionKo: string;
+}
+
+/**
+ * [통합 파이프라인] 서버 측 킬체인 승격 인시던트 레코드.
+ *
+ * 영속화는 audit_logs 재사용(action='kill_chain_incident', target=인시던트 ID) —
+ * append-only이므로 상태가 바뀔 때마다 version을 증가시켜 새 행을 추가한다.
+ * loadAudit는 최신순(created_at DESC)으로 반환하므로 ID별 첫 행이 최신 상태다.
+ */
+export interface KillChainIncidentRecord extends KillChainIncident {
+  /** 상태 버전 — audit_logs append-only 갱신 시마다 +1 */
+  version: number;
+  /** 승격 위험 점수 — min(100, max(assetRiskScore) × 1.25) */
+  riskScore: number;
+  /** 체인에 관련된 고유 전술 ID 목록 */
+  tacticIds: string[];
+  /** 체인을 구성하는 이벤트 ID 목록(시간 오름차순) */
+  eventIds: string[];
+  /** 인시던트가 처음 승격된 시각(ISO) */
+  firstSeenAt: string;
+  /** 마지막 상태 변경 시각(ISO) */
+  updatedAt: string;
+}
+
+/** GET /api/v1/incidents 응답 */
+export interface KillChainIncidentsResponse {
+  incidents: KillChainIncidentRecord[];
 }
 
 export interface ThreatModelItem {
@@ -350,6 +381,8 @@ export interface EnrichedSecurityEvent {
   tacticId: string;
   capecId: string;
   cweId: string;
+  /** [통합 파이프라인] user.name passthrough — 5단계 공격 체인의 userName 노드 */
+  userName?: string;
   labelStatus: LabelStatus;
   confidence: number;
   baseSeverity: number;
@@ -645,6 +678,68 @@ export interface SoarExecutionsResponse {
 }
 
 // ---------------------------------------------------------------------------
+// [통합 파이프라인] SOAR 이중 승인(4-eyes, dual approval) 요청 — audit_logs
+// 재사용(action='soar_request', target=requestId)으로 영속화한다. append-only
+// 상태 머신: PENDING_L1 →(approve-l1)→ PENDING_L2 →(approve-l2)→ EXECUTED,
+// 어느 단계에서든 reject → REJECTED. L2 승인자는 1차(L1) 승인자와 동일인일
+// 수 없다(4-eyes 원칙 — 서버에서 403 강제).
+// ---------------------------------------------------------------------------
+
+/** 이중 승인 요청 상태 — PENDING_L1(1차 승인 대기) → PENDING_L2(2차 승인 대기) → EXECUTED */
+export type SoarRequestStatus = 'PENDING_L1' | 'PENDING_L2' | 'EXECUTED' | 'REJECTED';
+
+/** 이중 승인 요청 레코드 — audit_logs detail의 최신 버전을 역직렬화한 계약 */
+export interface SoarRequestRecord {
+  requestId: string;
+  action: SoarAction;
+  target: string;
+  detectionId: string;
+  note: string;
+  status: SoarRequestStatus;
+  /** 요청 생성자 이메일 */
+  createdBy: string;
+  /** 요청 생성 시각(ISO) */
+  createdAt: string;
+  /** 상태 버전 — audit_logs append-only 갱신 시마다 +1 */
+  version: number;
+  /** L1(1차) 승인자 userId — 4-eyes 검사 키(미승인 시 빈 문자열) */
+  firstApproverId: string;
+  /** L1(1차) 승인자 이메일 */
+  firstApproverEmail: string;
+  /** L1 승인 시각(ISO, 미승인 시 빈 문자열) */
+  l1ApprovedAt: string;
+  /** L2 승인 시각(ISO, 미승인 시 빈 문자열) */
+  l2ApprovedAt: string;
+  /** 반려 정보 — REJECTED일 때만 값 존재 */
+  rejectedBy?: string;
+  rejectReason?: string;
+  rejectedAt?: string;
+  /** 실행 기록 — EXECUTED일 때만 존재(soar_executed 감사 행과 동일 내용) */
+  execution: SoarExecutionRecord | null;
+  /** 마지막 상태 변경 시각(ISO) */
+  updatedAt: string;
+}
+
+/** POST /api/v1/soar/requests 본문 */
+export interface CreateSoarRequestRequest {
+  action: SoarAction;
+  target: string;
+  detectionId?: string;
+  note?: string;
+}
+
+/** 승인/반려 응답 본문 */
+export interface SoarRequestActionResponse {
+  ok: boolean;
+  request: SoarRequestRecord;
+}
+
+/** GET /api/v1/soar/requests 응답 */
+export interface SoarRequestsResponse {
+  requests: SoarRequestRecord[];
+}
+
+// ---------------------------------------------------------------------------
 // [P1 트리아지 증거 팩] 원클릭 승인 전 사람이 검증하는 산출물 — ATT&CK 매핑·유사
 // 이벤트·판정 근거(reasoning trace). 서버(triageAgent)가 생성하고 audit_logs
 // detail로 영속화한다. 이 타입은 실행 권한을 부여하지 않는다 — 실행은 여전히
@@ -758,8 +853,125 @@ export interface PipelineStatusResponse {
   events: { total: number; last24h: number };
   /** total은 조회 한도(1000건) 기준 집계값 */
   soar: { total: number; last24h: number };
+  /** [통합 파이프라인] 킬체인 승격 인시던트 — audit_logs('kill_chain_incident') 파생 */
+  incidents?: { total: number; last24h: number };
+  /** [통합 파이프라인] SOAR 이중 승인 대기 요청 수 — audit_logs('soar_request') 파생 */
+  soarApprovals?: { pendingL1: number; pendingL2: number };
   analysis: PipelineAnalysisStatus;
   storageKind: 'postgres' | 'file';
+}
+
+// ---------------------------------------------------------------------------
+// [통합 파이프라인] 보안 온톨로지(STIX 2.1 / ATT&CK / CAPEC / CVE / CWE) API
+// ---------------------------------------------------------------------------
+
+/** 온톨로지 추적 항목 — 카탈로그 ID +tenant 이벤트 내 관측 횟수 */
+export interface OntologyTraceObservedItem {
+  id: string;
+  labelKo: string;
+  eventCount: number;
+}
+
+/** GET /api/v1/ontology/trace 응답 — 카탈로그 커버리지 + 테넌트 관측 집계 + STIX 요약 */
+export interface OntologyTraceResponse {
+  generatedAt: string;
+  /** STIX 2.1 명세 버전 핀 */
+  specVersion: '2.1';
+  catalog: {
+    tactics: number;
+    techniques: number;
+    capec: number;
+    cwe: number;
+    cve: number;
+    sigma: number;
+  };
+  observed: {
+    tactics: OntologyTraceObservedItem[];
+    techniques: OntologyTraceObservedItem[];
+    capec: OntologyTraceObservedItem[];
+    cwe: OntologyTraceObservedItem[];
+    cve: OntologyTraceObservedItem[];
+    sigma: OntologyTraceObservedItem[];
+  };
+  /** STIX 2.1 번들 요약(생성 번들 파싱 결과) */
+  stix: ParsedStixSummary;
+}
+
+/** 공격 체인 5단계 노드 — IP → 자산 → userName → ATT&CK → CWE */
+export interface OntologyChainStep {
+  step: number;
+  kind: 'source_ip' | 'target_asset' | 'user' | 'attack_technique' | 'weakness';
+  labelKo: string;
+  value: string;
+  detailKo: string;
+}
+
+/** GET /api/v1/ontology/chain/:eventId 응답 — 5단계 체인 + CAPEC/CVE/STIX 2.1 */
+export interface OntologyChainResponse {
+  eventId: string;
+  timestamp: string;
+  sourceIp: string;
+  /** 5단계: sourceIp → targetAsset → userName → attackTechnique → weakness */
+  chain: OntologyChainStep[];
+  /** 이벤트 CAPEC 매핑 — 카탈로그 미등록이면 빈 배열(정직 표기) */
+  capec: CapecPattern[];
+  /** 관련 CVE(CWE 역방향 매핑 포함) — 미검출이면 빈 배열 */
+  cve: CveRecord[];
+  /** 이벤트 관련 STIX 2.1 개체 부분 집합(attack-pattern/weakness/vulnerability/relationship) */
+  stix: {
+    specVersion: '2.1';
+    objects: Array<Record<string, unknown>>;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// [통합 파이프라인] DevSecOps 위협 모델링 게이트 — POST /api/v1/threat-modeling/gate
+// 기술 스택 + CWE 목록 → Sigma/SAST 규칙 파생 → PASS/FAIL 결정론 판정.
+// ---------------------------------------------------------------------------
+
+/** 게이트가 파생한 탐지/보안 규칙 1건 */
+export interface ThreatModelingGateRule {
+  ruleId: string;
+  kind: 'sigma' | 'sast';
+  /** 출처 카탈로그 ID(Sigma 규칙 ID 또는 CWE ID) */
+  sourceId: string;
+  title: string;
+  /** Sigma level — SAST 규칙에는 없음 */
+  level?: string;
+  descriptionKo: string;
+  /** SAST: CWE 카탈로그의 remediationKo */
+  remediationKo?: string;
+  /** SAST: CWE 카탈로그의 코드 수정 예시 */
+  codeExampleFix?: string;
+  /** Sigma: 규칙 YAML 스니펫 */
+  yamlSnippet?: string;
+}
+
+/** 게이트 FAIL 사유 — 미등록 CWE 또는 파생 통제 부재 */
+export interface ThreatModelingGateGap {
+  cweId: string;
+  reasonKo: string;
+}
+
+/** POST /api/v1/threat-modeling/gate 본문 */
+export interface ThreatModelingGateRequest {
+  /** 평가 대상 기술 스택(예: ['Node.js', 'PostgreSQL']) — 1~20개, 각 1~64자 */
+  techStack: string[];
+  /** 평가할 CWE ID(예: ['CWE-89']) — 1~50개, 'CWE-<숫자>' 형식 */
+  cweIds: string[];
+}
+
+/** 게이트 응답 — PASS(전체 CWE가 Sigma+SAST 통제로 커버) 또는 FAIL(gaps 참조) */
+export interface ThreatModelingGateResponse {
+  result: 'PASS' | 'FAIL';
+  evaluatedAt: string;
+  techStack: string[];
+  cweIds: string[];
+  /** CWE에서 파생된 Sigma + SAST 규칙 */
+  rules: ThreatModelingGateRule[];
+  /** FAIL을 유발한 공백(미등록 CWE / Sigma·SAST 파생 실패) */
+  gaps: ThreatModelingGateGap[];
+  summaryKo: string;
 }
 
 // ---------------------------------------------------------------------------

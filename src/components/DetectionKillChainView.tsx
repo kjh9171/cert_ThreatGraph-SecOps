@@ -699,6 +699,15 @@ export const DetectionKillChainView: React.FC<DetectionKillChainViewProps> = ({
                       <div className="font-mono text-xs text-blue-700 dark:text-blue-400">
                         {st.attackId} · {st.capecId}
                       </div>
+                      {/* [통합 파이프라인] 5단계 체인 — 행위 계정 userName(에이전트리스 파싱 추출분) */}
+                      {st.userName && (
+                        <div
+                          className="truncate font-mono text-xs text-slate-500 dark:text-slate-400"
+                          title={`행위 계정: ${st.userName}`}
+                        >
+                          user: {st.userName}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

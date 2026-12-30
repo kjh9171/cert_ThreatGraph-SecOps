@@ -7,11 +7,14 @@ import type { TriageEvidencePack } from '../types/security';
 /**
  * [Phase 1] SOAR 실행 승인 모달 — CopilotPanel Recommended Actions의 실행 전 확인 단계.
  *
- * - 승인 체크박스 + 메모 입력 후 [실행] → App.handleExecuteSoar → POST /api/v1/soar/execute.
+ * - 승인 체크박스 + 메모 입력 후 [승인 요청 제출] → App.handleSoarConfirm →
+ *   POST /api/v1/soar/requests (이중 승인 대기열 PENDING_L1 편입).
+ * - [통합 파이프라인] 실제 실행은 1차(L1)+2차(L2) 이중 승인(4-eyes) 이후에만 일어난다 —
+ *   L2 승인자는 L1 승인자와 동일인일 수 없으며 서버에서 강제된다.
  * - 서버가 approved:true를 재검증하지만, UI에서도 명시적 승인을 요구한다(이중 게이트).
  * - [P1] evidence(트리아지 증거 팩)가 있으면 승인 전에 ATT&CK 매핑·유사 이벤트·
  *   판정 근거를 함께 표시한다 — 원클릭 승인도 사람이 근거를 검증한 뒤 누르는 것이 원칙.
- * - 실행 시 감사 로그(보존정책 1~2년)에 기록됨을 사용자에게 고지한다.
+ * - 요청/실행 모두 감사 로그(보존정책 1~2년)에 기록됨을 사용자에게 고지한다.
  * - ContactInquiryModal과 동일한 접근성 패턴: role="dialog" aria-modal, Escape/백드롭 닫기,
  *   포커스 이동, 배경 스크롤 잠금.
  */
@@ -80,10 +83,10 @@ export const SoarApprovalModal: React.FC<Props> = ({ recommendation, submitting,
             </div>
             <div>
               <h2 id="soar-approval-title" className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                SOAR 실행 승인
+                SOAR 실행 승인 요청
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                승인 후 실행 기록이 감사 로그에 영구 보존됩니다.
+                제출 후 이중 승인(4-eyes) 대기열에 편입되며, 2차 승인 완료 시 실행됩니다.
               </p>
             </div>
           </div>
@@ -215,8 +218,9 @@ export const SoarApprovalModal: React.FC<Props> = ({ recommendation, submitting,
           <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
-              notify_telegram은 즉시 외부 전송되며, 나머지 액션은 승인 시 실행 기록으로 남지만 실제 enforcement는
-              커넥터 연동(Phase 2) 전까지 대기(pending) 상태로 표기됩니다.
+              [이중 승인] 이 요청은 1차(L1) 승인 후 반드시 다른 인원의 2차(L2) 승인(4-eyes)을 받아야 실행됩니다.
+              notify_telegram은 최종 승인 시 즉시 외부 전송되며, 나머지 액션은 커넥터 연동(Phase 2) 전까지
+              실제 enforcement가 pending 상태로 표기됩니다. 요청과 실행 모두 감사 로그에 기록됩니다.
             </span>
           </div>
 
@@ -243,7 +247,7 @@ export const SoarApprovalModal: React.FC<Props> = ({ recommendation, submitting,
               disabled={submitting}
               className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-950"
             />
-            <span>위 내용을 확인했으며 이 SOAR 액션의 실행을 승인합니다.</span>
+            <span>위 내용을 확인했으며, 이 SOAR 액션의 이중 승인 실행 요청을 제출합니다.</span>
           </label>
         </div>
 
@@ -265,7 +269,7 @@ export const SoarApprovalModal: React.FC<Props> = ({ recommendation, submitting,
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            실행 승인
+            승인 요청 제출
           </button>
         </div>
       </div>
