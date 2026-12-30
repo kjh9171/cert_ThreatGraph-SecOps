@@ -1,0 +1,2 @@
+{"id":"REPLACE-attack-001","format":"json","rawLog":"REPLACE_WITH_REAL_ATTACK_LOG_LINE","label":"attack","expectedAttackId":"REPLACE_WITH_EXPECTED_ATTACK_ID","acceptableAttackIds":["REPLACE_WITH_ALTERNATIVE_ATTACK_ID"],"note":"이 줄을 교체 — 실제 공격 로그 원본 + 기대 ATT&CK ID. attack 엔트리는 expectedAttackId가 비어 있으면 거부된다."}
+{"id":"REPLACE-benign-001","format":"json","rawLog":"REPLACE_WITH_REAL_BENIGN_LOG_LINE","label":"benign","expectedAttackId":"","acceptableAttackIds":[],"note":"이 줄을 교체 — 실정상(오탐 후보) 로그 원본. benign은 expectedAttackId=\"\", acceptableAttackIds=[]."}

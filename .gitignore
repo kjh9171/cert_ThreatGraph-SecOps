@@ -16,3 +16,7 @@ coverage/
 
 # 정답셋 평가의 타임스탬프 리포트 (베이스라인 reports/eval/baseline-*.json 만 추적)
 reports/eval/eval-*.json
+
+# 실로그 정답셋 — 시크릿/개인정보 가능성을 이유로 실데이터 파일은 커밋 금지(템플릿만 추적)
+eval/ground-truth.reallog*.jsonl
+!eval/ground-truth.reallog.template.jsonl
