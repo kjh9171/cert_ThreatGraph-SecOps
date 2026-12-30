@@ -644,6 +644,25 @@ export interface SoarExecutionsResponse {
   executions: SoarExecutionRecord[];
 }
 
+/** [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 알림 — audit_logs('agent_triage') 파생 */
+export interface TriageAlert {
+  id: string;
+  createdAt: string;
+  /** 요약 생성 출처 — LLM(루프백) 성공 또는 결정론적 규칙 폴백 */
+  source: 'llm' | 'deterministic';
+  model: string | null;
+  summary: string;
+  criticalCount: number;
+  warningCount: number;
+  eventIds: string[];
+  /** 실행 권한이 없는 '제안' — 실제 실행은 soar/execute 승인 모달 경유 수동 게이트 */
+  recommendedActions: Array<{ action: string; target: string; rationale: string }>;
+}
+
+export interface TriageAlertsResponse {
+  alerts: TriageAlert[];
+}
+
 /** 6단계 파이프라인 스테이지 식별자(데이터 흐름 순서) */
 export type PipelineStageId =
   | 'ingest'

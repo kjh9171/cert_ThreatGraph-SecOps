@@ -58,6 +58,8 @@ import type {
   RiskEngineConfig,
   SoarExecutionRecord,
   ThreatModelResult,
+  TriageAlert,
+  TriageAlertsResponse,
   UserRole,
 } from './types/security';
 import { DEFAULT_RISK_ENGINE_CONFIG } from './types/security';
@@ -407,6 +409,8 @@ export default function App() {
   // [Ingest Pipeline] 웹훅 인제스트 버퍼/포맷 통계 — 조회 실패 시 위젯이 페일 세이프(null).
   const [ingestStatus, setIngestStatus] = useState<IngestStatusResponse | null>(null);
   const [soarExecutions, setSoarExecutions] = useState<SoarExecutionRecord[]>([]);
+  // [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 이력 — 실패해도 대시보드를 막지 않는다.
+  const [triageAlerts, setTriageAlerts] = useState<TriageAlert[]>([]);
   const [soarDataLoading, setSoarDataLoading] = useState(false);
   const [soarApproval, setSoarApproval] = useState<CopilotRecommendation | null>(null);
   const [soarSubmitting, setSoarSubmitting] = useState(false);
@@ -712,7 +716,7 @@ export default function App() {
     if (DEMO_MODE) return;
     setSoarDataLoading(true);
     try {
-      const [status, executions, ingest] = await Promise.all([
+      const [status, executions, ingest, triage] = await Promise.all([
         secopsFetch<PipelineStatusResponse>('/api/v1/pipeline/status', {}, { timeoutMs: 10_000 }),
         fetchSoarExecutions(20),
         // [Ingest Pipeline] 인제스트 상태는 병렬 조회 — 실패해도 인제스트 위젯만
@@ -723,10 +727,18 @@ export default function App() {
             return null;
           }
         ),
+        // [P0 트리아지 에이전트] 자동 트리아지 이력 — 실패해도 패널 섹션만 빈 상태 유지.
+        secopsFetch<TriageAlertsResponse>('/api/v1/triage/alerts?limit=5', {}, { timeoutMs: 10_000 }).catch(
+          (err: unknown) => {
+            console.error('[Triage Agent] 자동 트리아지 이력 조회 실패:', err);
+            return { alerts: [] as TriageAlert[] };
+          }
+        ),
       ]);
       setPipelineStatus(status);
       setSoarExecutions(executions);
       setIngestStatus(ingest);
+      setTriageAlerts(triage.alerts);
     } catch (err) {
       console.error('[Phase 1] 파이프라인 상태 조회 실패:', err);
     } finally {
@@ -1885,6 +1897,7 @@ export default function App() {
                     loading={!DEMO_MODE && Boolean(session) && soarDataLoading}
                     // SOAR 승인 실행 게이트 — 관리자 + responder(서버 requireRole과 동일 목록).
                     isAdmin={canApproveSoar}
+                    triageAlerts={triageAlerts}
                     onExecuteRecommendation={(rec) => setSoarApproval(rec)}
                     onRefresh={() => {
                       void refreshPipelineData();

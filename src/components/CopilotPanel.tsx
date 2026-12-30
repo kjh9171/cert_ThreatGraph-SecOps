@@ -9,7 +9,7 @@ import {
   Send,
   Ticket,
 } from 'lucide-react';
-import type { EnrichedSecurityEvent, SoarAction, SoarExecutionRecord } from '../types/security';
+import type { EnrichedSecurityEvent, SoarAction, SoarExecutionRecord, TriageAlert } from '../types/security';
 import type { OrgRiskScoreResult } from '../lib/riskScore';
 import { RISK_LEVEL_META } from '../lib/riskScore';
 import {
@@ -30,10 +30,12 @@ import { Card } from './SecOpsShared';
  * 1. 위협 요약 — 조직 Risk Score/활성 위협 수(현재 대시보드와 단일 소스 공유)
  * 2. Recommended Actions — 결정론적 규칙으로 파생된 SOAR 추천 체크리스트
  *    (admin/responder만 실행 가능 → 승인 모달 → POST /api/v1/soar/execute)
- * 3. Q&A — [Phase 2] 서버 LLM 대화형(/api/v1/copilot/ask, 루프백 전용·근거 인용
+ * 3. 자동 트리아지 에이전트 — [P0] 인제스트 시 서버가 생성한 읽기 전용 요약/추천
+ *    표시(GET /api/v1/triage/alerts). 실행 권한 없음 — 승인 모달 경유 수동 실행.
+ * 4. Q&A — [Phase 2] 서버 LLM 대화형(/api/v1/copilot/ask, 루프백 전용·근거 인용
  *    가드)을 먼저 시도하고, 도달 불가/가드 폐기 시 결정론적 규칙 Q&A로 폴백한다
  *    (데이터 외 추측 금지 원칙 유지). 답변 출처(source)를 함께 표기한다.
- * 4. 최근 SOAR 실행 이력 — 감사 로그 재사용 기록의 표시 계층
+ * 5. 최근 SOAR 실행 이력 — 감사 로그 재사용 기록의 표시 계층
  *
  * SOAR 실커넥터(방화벽/클라우드 반영)는 자격증명 확보 후 후속 확장이다.
  */
@@ -79,6 +81,8 @@ interface Props {
   org: OrgRiskScoreResult;
   /** 최근 SOAR 실행 이력(감사 로그 파생) */
   executions: SoarExecutionRecord[];
+  /** [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 이력(최신순) */
+  triageAlerts: TriageAlert[];
   /** 이력 로딩 중 — 스켈레톤 표시 */
   loading: boolean;
   /** 관리자 여부 — false면 실행 버튼 비활성(서버 requireRole('admin') 1차 방어선) */
@@ -93,6 +97,7 @@ export const CopilotPanel: React.FC<Props> = ({
   events,
   org,
   executions,
+  triageAlerts,
   loading,
   isAdmin,
   onExecuteRecommendation,
@@ -266,7 +271,65 @@ export const CopilotPanel: React.FC<Props> = ({
           )}
         </section>
 
-        {/* 3) 결정론적 Q&A — 키워드 규칙, 데이터 외 추측 금지 */}
+        {/* 3) 자동 트리아지 에이전트 — [P0] 읽기 전용: 요약/추천 표시만, 실행 권한 없음 */}
+        <section aria-label="자동 트리아지">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">자동 트리아지 에이전트</h3>
+            <span className="rounded-full border border-slate-200 px-1.5 py-px text-[9px] text-slate-400 dark:border-slate-700 dark:text-slate-500">
+              읽기 전용
+            </span>
+          </div>
+          {triageAlerts.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-slate-200 p-2.5 text-[10px] leading-relaxed text-slate-400 dark:border-slate-700 dark:text-slate-500">
+              자동 트리아지 이력이 없습니다. CRITICAL/WARNING 이벤트가 인제스트되면 에이전트가 요약을 생성합니다.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {triageAlerts.map((alert) => (
+                <li
+                  key={alert.id}
+                  className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-950"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`rounded-full border px-1.5 py-px text-[9px] font-semibold ${
+                        alert.source === 'llm'
+                          ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                      }`}
+                    >
+                      {alert.source === 'llm' ? 'LLM 요약' : '결정론적 요약'}
+                    </span>
+                    <span className="text-[9px] text-slate-400 dark:text-slate-500">
+                      {formatRelativeTime(alert.createdAt)} · CRITICAL {alert.criticalCount} / WARNING {alert.warningCount}
+                    </span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+                    {alert.summary}
+                  </p>
+                  {alert.recommendedActions.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {alert.recommendedActions.map((rec, index) => (
+                        <span
+                          key={`${alert.id}-${index}`}
+                          title={rec.rationale}
+                          className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px font-mono text-[9px] text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-400"
+                        >
+                          {rec.action} → {rec.target}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="mt-1 text-[9px] text-slate-400 dark:text-slate-500">
+                    제안 전용 — 실행은 위 Recommended Actions의 승인 모달로 수동 진행합니다.
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* 4) 결정론적 Q&A — 키워드 규칙, 데이터 외 추측 금지 */}
         <section aria-label="Copilot 질문">
           <h3 className="mb-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">질문하기</h3>
           <div className="mb-1.5 flex flex-wrap gap-1">
@@ -339,7 +402,7 @@ export const CopilotPanel: React.FC<Props> = ({
           )}
         </section>
 
-        {/* 4) 최근 SOAR 실행 이력 — 감사 로그 재사용 기록의 표시 계층 */}
+        {/* 5) 최근 SOAR 실행 이력 — 감사 로그 재사용 기록의 표시 계층 */}
         <section aria-label="최근 SOAR 실행 이력">
           <div className="mb-1.5 flex items-center justify-between">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">

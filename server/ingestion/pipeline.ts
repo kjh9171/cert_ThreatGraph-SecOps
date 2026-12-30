@@ -27,6 +27,8 @@ import type {
 } from '../../src/types/security.ts';
 import { computeIngestionEventScore } from '../../src/lib/riskScore.ts';
 import { getPersistStore } from '../db/persistStore.ts';
+// [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 — 배치 영속화 후 비차단 후처리.
+import { runTriageForBatch, toTriageSourceEvent } from '../services/triageAgent.ts';
 import {
   normalizeLine,
   type NormalizedSecurityEvent,
@@ -256,4 +258,14 @@ export async function handleIngestBatch(
     .catch((err: unknown) => {
       console.error('[ingest-pipeline] 감사 로그 기록 실패:', err);
     });
+
+  // [P0 트리아지 에이전트] CRITICAL/WARNING 포함 배치 → 읽기 전용 자동 트리아지.
+  // 비차단(void+catch): 트리아지 실패가 인제스트 응답/큐 소비를 죽이지 않는다.
+  // 실행 권한은 없음 — 산출물은 audit_logs('agent_triage') 기록 + triage/alerts 노출만.
+  void runTriageForBatch(
+    tenantId,
+    payloads.map(({ id, payload }) => toTriageSourceEvent(id, payload))
+  ).catch((err: unknown) => {
+    console.error('[triage-agent] 배치 트리아지 실패:', err);
+  });
 }

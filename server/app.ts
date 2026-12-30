@@ -74,6 +74,13 @@ import { requireAuth, requireRole, tenantIdOf, resolveRequestSession } from './a
 import { mountIngestion } from './ingestion/ingestRouter.ts';
 import { getQueueDiagnostics } from './ingestion/queueAdapter.ts';
 import { getFormatStats } from './ingestion/pipeline.ts';
+// [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 — 추천 조치 파생/외부 IP 판별 공유.
+import {
+  TRIAGE_AGENT_AUDIT_ACTION,
+  deriveTriageRecommendedActions,
+  isExternalPublicIp,
+  toTriageSourceEvent,
+} from './services/triageAgent.ts';
 import { toNodeHandler } from 'better-auth/node';
 // [Phase 1] SOAR 실행 타깃 검증 — IP/CIDR 파싱은 node:net의 isIP만 사용(정규식 재발명 금지).
 import { isIP } from 'node:net';
@@ -157,29 +164,6 @@ function isValidPrefix(prefix: string, ipVersion: number): boolean {
 }
 
 /**
- * 추천 조치(Copilot 분석) 대상 판별 — 외부 공용 IP만 block_ip 후보로 삼는다.
- * 사설(RFC1918)/루프백/링크 로컬/CGNAT 대역과 'Unknown'·비IP 값은 제외한다.
- * SOAR 실행 자체는 서버의 approved+requireRole 게이트가 별도 강제한다.
- */
-function isExternalPublicIp(value: string): boolean {
-  if (!value || value === 'Unknown') return false;
-  const version = isIP(value);
-  if (version === 0) return false;
-  if (version === 6) {
-    const lower = value.toLowerCase();
-    if (lower === '::1' || lower.startsWith('fe80') || /^f[cd]/.test(lower)) return false;
-    return true;
-  }
-  const [a, b] = value.split('.').map(Number);
-  if (a === 0 || a === 10 || a === 127) return false;
-  if (a === 169 && b === 254) return false; // 링크 로컬
-  if (a === 172 && b >= 16 && b <= 31) return false; // RFC1918
-  if (a === 192 && b === 168) return false; // RFC1918
-  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT(RFC6598)
-  return true;
-}
-
-/**
  * 감사 로그 행 → SOAR 실행 기록 매핑. detail 필드가 계약과 다르면 폐기(null)한다 —
  * 존재하지 않는 값을 추측해 노출하지 않는 방어적 파싱.
  */
@@ -204,6 +188,55 @@ function parseSoarExecutionRow(row: AuditEntryRow): SoarExecutionRecord | null {
         : ('pending' as SoarConnectorStatus),
     approvedBy: row.actorEmail,
     executedAt: row.createdAt,
+  };
+}
+
+/** [P0 트리아지 에이전트] 자동 트리아지 이력 — triage/alerts 응답 행. */
+interface TriageAlertRecord {
+  id: string;
+  createdAt: string;
+  source: 'llm' | 'deterministic';
+  model: string | null;
+  summary: string;
+  criticalCount: number;
+  warningCount: number;
+  eventIds: string[];
+  recommendedActions: Array<{ action: string; target: string; rationale: string }>;
+}
+
+/**
+ * 감사 로그 행 → 트리아지 이력 매핑. detail이 에이전트 계약과 다르면 폐기(null).
+ * 존재하지 않는 값을 추측해 노출하지 않는 방어적 파싱(parseSoarExecutionRow와 동일 규율).
+ */
+function parseTriageAlertRow(row: AuditEntryRow): TriageAlertRecord | null {
+  const detail = row.detail;
+  const summary = detail.summary;
+  if (typeof summary !== 'string' || summary.length === 0) return null;
+  const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  const strArray = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  const actions = Array.isArray(detail.recommendedActions)
+    ? detail.recommendedActions
+        .map((item) => {
+          if (typeof item !== 'object' || item === null) return null;
+          const rec = item as Record<string, unknown>;
+          const action = typeof rec.action === 'string' ? rec.action : '';
+          const target = typeof rec.target === 'string' ? rec.target : '';
+          if (!action || !target) return null;
+          return { action, target, rationale: typeof rec.rationale === 'string' ? rec.rationale : '' };
+        })
+        .filter((rec): rec is { action: string; target: string; rationale: string } => rec !== null)
+    : [];
+  return {
+    id: row.id,
+    createdAt: row.createdAt,
+    source: detail.source === 'llm' ? 'llm' : 'deterministic',
+    model: typeof detail.model === 'string' ? detail.model : null,
+    summary,
+    criticalCount: num(detail.criticalCount),
+    warningCount: num(detail.warningCount),
+    eventIds: strArray(detail.eventIds),
+    recommendedActions: actions,
   };
 }
 
@@ -2773,7 +2806,6 @@ ${capecCatalog}
 
       const levelCounts: Record<string, number> = {};
       const attackCounts = new Map<string, number>();
-      const srcIpCounts = new Map<string, number>();
       let criticalCount = 0;
       let riskSum = 0;
       let riskSamples = 0;
@@ -2787,10 +2819,6 @@ ${capecCatalog}
         const attackId = typeof payload.attackId === 'string' ? payload.attackId : '';
         if (attackId && attackId !== 'UNKNOWN') {
           attackCounts.set(attackId, (attackCounts.get(attackId) ?? 0) + 1);
-        }
-        const srcIp = typeof payload.sourceIp === 'string' ? payload.sourceIp : '';
-        if (isExternalPublicIp(srcIp)) {
-          srcIpCounts.set(srcIp, (srcIpCounts.get(srcIp) ?? 0) + 1);
         }
         const score =
           typeof payload.assetRiskScore === 'number'
@@ -2807,23 +2835,11 @@ ${capecCatalog}
         Object.entries(levelCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'UNKNOWN';
       const topAttack = [...attackCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 
-      // 결정론적 추천 조치 — 외부 IP 상위 3개 block_ip + CRITICAL 존재 시 통보.
-      const recommendedActions: Array<{ action: string; target: string; rationale: string }> = [];
-      const topIps = [...srcIpCounts.entries()].sort((a, b) => b[1] - a[1]);
-      for (const [ip, count] of topIps.slice(0, 3)) {
-        recommendedActions.push({
-          action: 'block_ip',
-          target: ip,
-          rationale: `최근 20건 중 ${count}회 출현한 외부 소스 IP`,
-        });
-      }
-      if (criticalCount > 0) {
-        recommendedActions.push({
-          action: 'notify_telegram',
-          target: 'security-channel',
-          rationale: `CRITICAL 등급 이벤트 ${criticalCount}건 감지`,
-        });
-      }
+      // 결정론적 추천 조치 — 트리아지 에이전트와 공유 파생 로직 사용
+      // (외부 IP block_ip 상위 3 + CRITICAL 존재 시 notify_telegram).
+      const recommendedActions = deriveTriageRecommendedActions(
+        recent.map((row) => toTriageSourceEvent(row.id, row.payload))
+      );
 
       // LLM enrichment — 쿨다운/한도/장애 시 null 반환이 정상 경로다(폴백).
       const evidence = recent.slice(0, 5).map((row) => {
@@ -2910,6 +2926,35 @@ ${capecCatalog}
     } catch (err) {
       console.error('[v1/copilot/analyze] 실패:', err);
       res.status(500).json({ error: '이벤트 분석에 실패했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 이력 — GET /api/v1/triage/alerts
+  // audit_logs(action='agent_triage', actionPrefix 필터)를 테넌트 스코프로 조회한다.
+  // P0는 표시 전용이다 — 추천 조치의 실제 실행은 soar/execute 승인 게이트를
+  // 통과한 수동 승인에서만 일어난다(이 엔드포인트는 어떤 쓰기 작업도 하지 않는다).
+  // =========================================================================
+  app.get('/api/v1/triage/alerts', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      const limitRaw = Number(req.query.limit ?? 10);
+      const limit = Number.isFinite(limitRaw)
+        ? Math.max(1, Math.min(100, Math.floor(limitRaw)))
+        : 10;
+      const rows = await getPersistStore().loadAudit(tenantId, {
+        limit,
+        actionPrefix: TRIAGE_AGENT_AUDIT_ACTION,
+      });
+      const alerts: TriageAlertRecord[] = [];
+      for (const row of rows) {
+        const parsed = parseTriageAlertRow(row);
+        if (parsed) alerts.push(parsed);
+      }
+      res.json({ alerts });
+    } catch (err) {
+      console.error('[v1/triage/alerts] 조회 실패:', err);
+      res.status(500).json({ error: '자동 트리아지 이력을 불러오지 못했습니다.' });
     }
   });
 
