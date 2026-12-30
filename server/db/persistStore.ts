@@ -350,21 +350,40 @@ class FilePersistStore implements PersistStore {
   readonly kind = 'file' as const;
   private readonly filePath: string;
   private cache: FileStoreShape | null = null;
+  /** [single-flight] 동시 load() 공유 — 아래 load() 주석 참조. */
+  private loading: Promise<FileStoreShape> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string) {
     this.filePath = join(dataDir, 'dev-store.json');
   }
 
-  private async load(): Promise<FileStoreShape> {
-    if (this.cache) return this.cache;
-    try {
-      const raw = await readFile(this.filePath, 'utf-8');
-      this.cache = JSON.parse(raw) as FileStoreShape;
-    } catch {
-      this.cache = { events: {}, labels: {}, audit: [], retention: {} };
+  /**
+   * 캐시 로딩 — single-flight.
+   *
+   * 구버전은 cache가 null일 때 호출자마다 독립적으로 readFile→shape를 만들어
+   * this.cache를 덮어썼다. 동시 진입 시(예: 인제스트 컨슈머의 saveEvents와 첫
+   * API 폴링의 loadEvents 겹침) 먼저 변경하던 shape이 고아(orphan)가 되어
+   * "파일에는 이벤트가 있는데 캐시는 계속 0건"으로 영구 어긋났다(CI 웹훅
+   * 통합 테스트 flake로 관측 — 재현 5/5). 첫 호출자의 readFile 결과를 모든
+   * 대기가 공유하게 한다.
+   */
+  private load(): Promise<FileStoreShape> {
+    if (this.cache) return Promise.resolve(this.cache);
+    if (!this.loading) {
+      this.loading = (async (): Promise<FileStoreShape> => {
+        let shape: FileStoreShape;
+        try {
+          const raw = await readFile(this.filePath, 'utf-8');
+          shape = JSON.parse(raw) as FileStoreShape;
+        } catch {
+          shape = { events: {}, labels: {}, audit: [], retention: {} };
+        }
+        this.cache = shape;
+        return shape;
+      })();
     }
-    return this.cache;
+    return this.loading;
   }
 
   /** 직렬화 쓰기 체인 — 동시 호출 시 기록 유실을 막는다. */
