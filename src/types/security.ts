@@ -644,6 +644,59 @@ export interface SoarExecutionsResponse {
   executions: SoarExecutionRecord[];
 }
 
+// ---------------------------------------------------------------------------
+// [P1 트리아지 증거 팩] 원클릭 승인 전 사람이 검증하는 산출물 — ATT&CK 매핑·유사
+// 이벤트·판정 근거(reasoning trace). 서버(triageAgent)가 생성하고 audit_logs
+// detail로 영속화한다. 이 타입은 실행 권한을 부여하지 않는다 — 실행은 여전히
+// soar/execute 승인 게이트(approved:true + requireRole('admin','responder'))를
+// 통과한 수동 승인에서만 일어난다.
+// ---------------------------------------------------------------------------
+
+/** ATT&CK 기법 1건의 공식 카탈로그 매핑 — 생성 카탈로그(버전 핀) 기준 */
+export interface TriageAttackMapping {
+  /** 탐지된 기법 ID (예: 'T1190') */
+  attackId: string;
+  /** 공식 영문 기법명 — 카탈로그 미등록이면 null(정직 표기, 추측 금지) */
+  techniqueName: string | null;
+  /** 공식 전술 ID 목록 */
+  tacticIds: string[];
+  /** 전술 공식 이름 — 카탈로그 해석 실패한 항목은 제외(빈 배열 가능) */
+  tacticNames: string[];
+  /** 폐기(deprecated)/취소(revoked) 기법 여부 — true면 자동 매핑 무효(수동 확인 필요) */
+  deprecatedOrRevoked: boolean;
+  /** 이번 배치 플래그 이벤트 중 해당 기법 출현 횟수 */
+  eventCount: number;
+}
+
+/** 유사 이벤트 1건 — 동일 소스 IP 또는 동일 기법의 현재 배치 외 이벤트 */
+export interface TriageSimilarEvent {
+  eventId: string;
+  sourceIp: string;
+  attackId: string;
+  threatLevel: string;
+  timestamp: string;
+}
+
+/** 추천 조치 1건의 결정론적 판정 근거 — 승인 전 사람이 확인할 수 있는 추론 단계 */
+export interface TriageReasoning {
+  action: string;
+  target: string;
+  /** 한국어 추론 단계(순서대로) — 원시 로그 미포함(프롬프트 인젝션 방어 규율 유지) */
+  steps: string[];
+}
+
+/** 트리아지 증거 팩 — triage/alerts 응답과 승인 모달에 첨부된다 */
+export interface TriageEvidencePack {
+  /** 출현 횟수 상위 기법의 카탈로그 매핑(최대 5건) */
+  attackMapping: TriageAttackMapping[];
+  /** 유사 이벤트 목록(최신순 최대 10건) — 테넌트 스코프 쿼리 결과 */
+  similarEvents: TriageSimilarEvent[];
+  /** 유사 이벤트 총 건수(목록 상한과 무관) */
+  similarEventCount: number;
+  /** 추천 조치별 판정 근거 */
+  reasoning: TriageReasoning[];
+}
+
 /** [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 알림 — audit_logs('agent_triage') 파생 */
 export interface TriageAlert {
   id: string;
@@ -657,6 +710,8 @@ export interface TriageAlert {
   eventIds: string[];
   /** 실행 권한이 없는 '제안' — 실제 실행은 soar/execute 승인 모달 경유 수동 게이트 */
   recommendedActions: Array<{ action: string; target: string; rationale: string }>;
+  /** [P1] 증거 팩 — P1 이전 기록이거나 detail이 오염되면 null */
+  evidence: TriageEvidencePack | null;
 }
 
 export interface TriageAlertsResponse {

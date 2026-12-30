@@ -99,6 +99,7 @@ import {
 } from './utils/llmValidation.ts';
 import type { LabelStatus } from '../src/types/security.ts';
 // [Phase 1] SOAR 실행/파이프라인 상태 공유 타입 — 프론트엔드와 단일 소스.
+// [P1] 트리아지 증거 팩 타입도 동일 계약에서 공유한다(server가 생성, 프론트가 표시).
 import type {
   PipelineStageHealth,
   PipelineStageId,
@@ -107,6 +108,10 @@ import type {
   SoarConnectorStatus,
   SoarExecutionRecord,
   SoarExecutionStatus,
+  TriageAttackMapping,
+  TriageEvidencePack,
+  TriageReasoning,
+  TriageSimilarEvent,
 } from '../src/types/security.ts';
 
 const VALID_LABEL_STATUSES: readonly LabelStatus[] = [
@@ -202,6 +207,73 @@ interface TriageAlertRecord {
   warningCount: number;
   eventIds: string[];
   recommendedActions: Array<{ action: string; target: string; rationale: string }>;
+  /** [P1] 증거 팩 — P1 이전 기록이거나 detail이 오염되면 null(방어적 파싱) */
+  evidence: TriageEvidencePack | null;
+}
+
+/**
+ * [P1] 감사 로그 detail.evidence → 증거 팩 방어적 파싱.
+ * 에이전트 계약과 다르면(타입 불일치/누락) 해당 필드를 빈 값으로 정규화하되,
+ * evidence 객체 자체가 없으면 null을 반환한다(P0 이전 행 호환).
+ */
+function parseTriageEvidence(value: unknown): TriageEvidencePack | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const src = value as Record<string, unknown>;
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const strArray = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : [];
+
+  const attackMapping: TriageAttackMapping[] = Array.isArray(src.attackMapping)
+    ? src.attackMapping
+        .map((item): TriageAttackMapping | null => {
+          if (typeof item !== 'object' || item === null) return null;
+          const m = item as Record<string, unknown>;
+          const attackId = str(m.attackId);
+          if (!attackId) return null;
+          return {
+            attackId,
+            techniqueName: typeof m.techniqueName === 'string' ? m.techniqueName : null,
+            tacticIds: strArray(m.tacticIds),
+            tacticNames: strArray(m.tacticNames),
+            deprecatedOrRevoked: m.deprecatedOrRevoked === true,
+            eventCount: num(m.eventCount),
+          };
+        })
+        .filter((m): m is TriageAttackMapping => m !== null)
+    : [];
+
+  const similarEvents: TriageSimilarEvent[] = Array.isArray(src.similarEvents)
+    ? src.similarEvents
+        .map((item): TriageSimilarEvent | null => {
+          if (typeof item !== 'object' || item === null) return null;
+          const s = item as Record<string, unknown>;
+          const eventId = str(s.eventId);
+          if (!eventId) return null;
+          return {
+            eventId,
+            sourceIp: str(s.sourceIp),
+            attackId: str(s.attackId),
+            threatLevel: str(s.threatLevel),
+            timestamp: str(s.timestamp),
+          };
+        })
+        .filter((s): s is TriageSimilarEvent => s !== null)
+    : [];
+
+  const reasoning: TriageReasoning[] = Array.isArray(src.reasoning)
+    ? src.reasoning
+        .map((item): TriageReasoning | null => {
+          if (typeof item !== 'object' || item === null) return null;
+          const r = item as Record<string, unknown>;
+          const action = str(r.action);
+          if (!action) return null;
+          return { action, target: str(r.target), steps: strArray(r.steps) };
+        })
+        .filter((r): r is TriageReasoning => r !== null)
+    : [];
+
+  return { attackMapping, similarEvents, similarEventCount: num(src.similarEventCount), reasoning };
 }
 
 /**
@@ -237,6 +309,7 @@ function parseTriageAlertRow(row: AuditEntryRow): TriageAlertRecord | null {
     warningCount: num(detail.warningCount),
     eventIds: strArray(detail.eventIds),
     recommendedActions: actions,
+    evidence: parseTriageEvidence(detail.evidence),
   };
 }
 
@@ -2932,8 +3005,9 @@ ${capecCatalog}
   // =========================================================================
   // [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 이력 — GET /api/v1/triage/alerts
   // audit_logs(action='agent_triage', actionPrefix 필터)를 테넌트 스코프로 조회한다.
-  // P0는 표시 전용이다 — 추천 조치의 실제 실행은 soar/execute 승인 게이트를
-  // 통과한 수동 승인에서만 일어난다(이 엔드포인트는 어떤 쓰기 작업도 하지 않는다).
+  // [P1] 응답에 증거 팩(ATT&CK 매핑·유사 이벤트·판정 근거)이 포함된다 — 원클릭
+  // 승인 전 사람이 검증하는 표시 데이터다. 이 엔드포인트는 여전히 읽기 전용이며,
+  // 추천 조치의 실제 실행은 soar/execute 승인 게이트를 통과한 수동 승인에서만 일어난다.
   // =========================================================================
   app.get('/api/v1/triage/alerts', async (req, res) => {
     try {

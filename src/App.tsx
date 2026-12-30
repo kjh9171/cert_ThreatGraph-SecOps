@@ -60,6 +60,7 @@ import type {
   ThreatModelResult,
   TriageAlert,
   TriageAlertsResponse,
+  TriageEvidencePack,
   UserRole,
 } from './types/security';
 import { DEFAULT_RISK_ENGINE_CONFIG } from './types/security';
@@ -413,6 +414,8 @@ export default function App() {
   const [triageAlerts, setTriageAlerts] = useState<TriageAlert[]>([]);
   const [soarDataLoading, setSoarDataLoading] = useState(false);
   const [soarApproval, setSoarApproval] = useState<CopilotRecommendation | null>(null);
+  // [P1] 승인 대기 중인 추천의 트리아지 증거 팩 — Recommended Actions 출처면 null(모달 섹션 미표시).
+  const [soarApprovalEvidence, setSoarApprovalEvidence] = useState<TriageEvidencePack | null>(null);
   const [soarSubmitting, setSoarSubmitting] = useState(false);
   // [F11] 모바일 햄버거 메뉴(서랍) 열림 상태 — lg 미만 화면에서만 사용한다.
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -804,6 +807,7 @@ export default function App() {
         void refreshPipelineData();
       }
       setSoarApproval(null);
+      setSoarApprovalEvidence(null);
     } catch (err) {
       setToast({ type: 'error', message: (err as Error).message || 'SOAR 실행에 실패했습니다.' });
     } finally {
@@ -1898,7 +1902,11 @@ export default function App() {
                     // SOAR 승인 실행 게이트 — 관리자 + responder(서버 requireRole과 동일 목록).
                     isAdmin={canApproveSoar}
                     triageAlerts={triageAlerts}
-                    onExecuteRecommendation={(rec) => setSoarApproval(rec)}
+                    // [P1] 트리아지 출처 추천은 증거 팩을 함께 전달 — 승인 모달에 동봉된다.
+                    onExecuteRecommendation={(rec, evidence) => {
+                      setSoarApproval(rec);
+                      setSoarApprovalEvidence(evidence ?? null);
+                    }}
                     onRefresh={() => {
                       void refreshPipelineData();
                     }}
@@ -2169,8 +2177,12 @@ export default function App() {
       <SoarApprovalModal
         recommendation={soarApproval}
         submitting={soarSubmitting}
+        evidence={soarApprovalEvidence}
         onClose={() => {
-          if (!soarSubmitting) setSoarApproval(null);
+          if (!soarSubmitting) {
+            setSoarApproval(null);
+            setSoarApprovalEvidence(null);
+          }
         }}
         onConfirm={(note) => {
           void handleSoarConfirm(note);

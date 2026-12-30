@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, ShieldAlert, X } from 'lucide-react';
 import type { CopilotRecommendation } from '../lib/copilot';
-import { soarActionLabel, validateSoarTarget } from '../lib/soar';
+import { isSoarAction, soarActionLabel, validateSoarTarget } from '../lib/soar';
+import type { TriageEvidencePack } from '../types/security';
 
 /**
  * [Phase 1] SOAR 실행 승인 모달 — CopilotPanel Recommended Actions의 실행 전 확인 단계.
  *
  * - 승인 체크박스 + 메모 입력 후 [실행] → App.handleExecuteSoar → POST /api/v1/soar/execute.
  * - 서버가 approved:true를 재검증하지만, UI에서도 명시적 승인을 요구한다(이중 게이트).
+ * - [P1] evidence(트리아지 증거 팩)가 있으면 승인 전에 ATT&CK 매핑·유사 이벤트·
+ *   판정 근거를 함께 표시한다 — 원클릭 승인도 사람이 근거를 검증한 뒤 누르는 것이 원칙.
  * - 실행 시 감사 로그(보존정책 1~2년)에 기록됨을 사용자에게 고지한다.
  * - ContactInquiryModal과 동일한 접근성 패턴: role="dialog" aria-modal, Escape/백드롭 닫기,
  *   포커스 이동, 배경 스크롤 잠금.
@@ -19,11 +22,13 @@ interface Props {
   /** 실행할 추천 — null이면 모달을 표시하지 않는다 */
   recommendation: CopilotRecommendation | null;
   submitting: boolean;
+  /** [P1] 트리아지 증거 팩 — 추천 출처가 트리아지 에이전트일 때만 전달(없으면 섹션 미표시) */
+  evidence?: TriageEvidencePack | null;
   onClose: () => void;
   onConfirm: (note: string) => void;
 }
 
-export const SoarApprovalModal: React.FC<Props> = ({ recommendation, submitting, onClose, onConfirm }) => {
+export const SoarApprovalModal: React.FC<Props> = ({ recommendation, submitting, evidence, onClose, onConfirm }) => {
   const [note, setNote] = useState('');
   const [approved, setApproved] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -121,6 +126,85 @@ export const SoarApprovalModal: React.FC<Props> = ({ recommendation, submitting,
               </p>
             )}
           </div>
+
+          {/* [P1] 트리아지 증거 팩 — 승인 전 검증용(ATT&CK 매핑·유사 이벤트·판정 근거) */}
+          {evidence && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                증거 팩 <span className="font-normal text-slate-400 dark:text-slate-500">(트리아지 에이전트 산출)</span>
+              </p>
+
+              {evidence.attackMapping.length > 0 && (
+                <div className="mt-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                    ATT&amp;CK 매핑
+                  </p>
+                  <ul className="mt-1 space-y-0.5">
+                    {evidence.attackMapping.map((mapping) => (
+                      <li key={mapping.attackId} className="text-[11px] text-slate-700 dark:text-slate-300">
+                        <span className="font-mono font-semibold">{mapping.attackId}</span>
+                        {mapping.techniqueName ? ` · ${mapping.techniqueName}` : ' · (카탈로그 미등록)'}
+                        {mapping.tacticNames.length > 0 && ` · ${mapping.tacticNames.join(', ')}`}
+                        {mapping.deprecatedOrRevoked && (
+                          <span className="ml-1 font-semibold text-rose-600 dark:text-rose-400">
+                            (폐기/취소 기법 — 수동 확인 필요)
+                          </span>
+                        )}
+                        <span className="ml-1 text-slate-400 dark:text-slate-500">· {mapping.eventCount}회</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="mt-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                  유사 이벤트 {evidence.similarEventCount}건
+                  {evidence.similarEvents.length < evidence.similarEventCount &&
+                    ` (최근 ${evidence.similarEvents.length}건 표시)`}
+                </p>
+                {evidence.similarEvents.length > 0 && (
+                  <ul className="mt-1 space-y-0.5">
+                    {evidence.similarEvents.map((similar) => (
+                      <li
+                        key={similar.eventId}
+                        className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400"
+                      >
+                        {similar.eventId} · {similar.sourceIp || 'IP 미상'} · {similar.attackId} ·{' '}
+                        {similar.threatLevel || '등급 미상'}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {evidence.reasoning.length > 0 && (
+                <div className="mt-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                    판정 근거
+                  </p>
+                  {evidence.reasoning.map((item) => (
+                    <div key={`${item.action}:${item.target}`} className="mt-1">
+                      <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        {isSoarAction(item.action) ? soarActionLabel(item.action) : item.action} →{' '}
+                        <span className="font-mono">{item.target}</span>
+                      </p>
+                      <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
+                        {item.steps.map((step, index) => (
+                          <li
+                            key={`${item.action}-${index}`}
+                            className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400"
+                          >
+                            {step}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {targetError && (
             <p className="text-xs font-medium text-rose-600 dark:text-rose-400" role="alert">

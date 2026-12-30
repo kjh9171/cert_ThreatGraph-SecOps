@@ -9,7 +9,7 @@ import {
   Send,
   Ticket,
 } from 'lucide-react';
-import type { EnrichedSecurityEvent, SoarAction, SoarExecutionRecord, TriageAlert } from '../types/security';
+import type { EnrichedSecurityEvent, SoarAction, SoarExecutionRecord, TriageAlert, TriageEvidencePack } from '../types/security';
 import type { OrgRiskScoreResult } from '../lib/riskScore';
 import { RISK_LEVEL_META } from '../lib/riskScore';
 import {
@@ -20,7 +20,7 @@ import {
   type CopilotAnswer,
   type CopilotRecommendation,
 } from '../lib/copilot';
-import { soarActionLabel } from '../lib/soar';
+import { isSoarAction, soarActionLabel } from '../lib/soar';
 import { Card } from './SecOpsShared';
 
 /**
@@ -31,7 +31,9 @@ import { Card } from './SecOpsShared';
  * 2. Recommended Actions — 결정론적 규칙으로 파생된 SOAR 추천 체크리스트
  *    (admin/responder만 실행 가능 → 승인 모달 → POST /api/v1/soar/execute)
  * 3. 자동 트리아지 에이전트 — [P0] 인제스트 시 서버가 생성한 읽기 전용 요약/추천
- *    표시(GET /api/v1/triage/alerts). 실행 권한 없음 — 승인 모달 경유 수동 실행.
+ *    표시(GET /api/v1/triage/alerts). [P1] 추천 조치별 원클릭 승인 버튼 + 증거 팩
+ *    (ATT&CK 매핑·유사 이벤트·판정 근거) 펼침 표시. 실행 권한은 여전히 없고,
+ *    승인은 기존 승인 모달(서버 approved+requireRole 게이트)을 통과해야 한다.
  * 4. Q&A — [Phase 2] 서버 LLM 대화형(/api/v1/copilot/ask, 루프백 전용·근거 인용
  *    가드)을 먼저 시도하고, 도달 불가/가드 폐기 시 결정론적 규칙 Q&A로 폴백한다
  *    (데이터 외 추측 금지 원칙 유지). 답변 출처(source)를 함께 표기한다.
@@ -74,6 +76,27 @@ function formatRelativeTime(iso: string): string {
   return `${Math.floor(diffHour / 24)}일 전`;
 }
 
+/**
+ * [P1] 트리아지 추천 조치 → SOAR 승인 모달 입력(CopilotRecommendation) 변환.
+ * action이 서버 허용목록(SOAR_ACTIONS)에 없으면 null — 승인 버튼도 함께 비활성된다.
+ * 서버가 다시 검증하지만, 클라이언트에서도 계약 위반 값을 모달로 보내지 않는다.
+ */
+function toTriageRecommendation(
+  alert: TriageAlert,
+  rec: { action: string; target: string; rationale: string },
+  index: number
+): CopilotRecommendation | null {
+  if (!isSoarAction(rec.action)) return null;
+  return {
+    id: `triage:${alert.id}:${index}`,
+    action: rec.action,
+    target: rec.target,
+    rationaleKo: rec.rationale,
+    evidenceEventIds: alert.eventIds.slice(0, 5),
+    severity: alert.criticalCount > 0 ? 'high' : 'medium',
+  };
+}
+
 interface Props {
   /** 플랫폼 이벤트(강화됨) — 대시보드와 동일 소스 */
   events: EnrichedSecurityEvent[];
@@ -87,7 +110,8 @@ interface Props {
   loading: boolean;
   /** 관리자 여부 — false면 실행 버튼 비활성(서버 requireRole('admin') 1차 방어선) */
   isAdmin: boolean;
-  onExecuteRecommendation: (recommendation: CopilotRecommendation) => void;
+  /** [P1] evidence: 트리아지 추천 출처일 때만 증거 팩 — 승인 모달에 동봉된다 */
+  onExecuteRecommendation: (recommendation: CopilotRecommendation, evidence?: TriageEvidencePack | null) => void;
   onRefresh: () => void;
   /** 메뉴 간 organic 이동 — 킬체인 관제/위협 상세 분석 */
   onNavigate: (section: 'detection' | 'analysis') => void;
@@ -108,6 +132,8 @@ export const CopilotPanel: React.FC<Props> = ({
   const [answer, setAnswer] = useState<CopilotAnswer | null>(null);
   const [askedAt, setAskedAt] = useState(0);
   const [asking, setAsking] = useState(false);
+  // [P1] 트리아지 알림별 증거 팩 펼침 상태(alert.id 키)
+  const [evidenceOpenIds, setEvidenceOpenIds] = useState<Record<string, boolean>>({});
 
   const activeEvents = useMemo(() => events.filter(isActiveThreatEvent), [events]);
   const recommendations = useMemo(
@@ -271,12 +297,12 @@ export const CopilotPanel: React.FC<Props> = ({
           )}
         </section>
 
-        {/* 3) 자동 트리아지 에이전트 — [P0] 읽기 전용: 요약/추천 표시만, 실행 권한 없음 */}
+        {/* 3) 자동 트리아지 에이전트 — [P0] 읽기 전용 요약/추천 + [P1] 원클릭 승인·증거 팩 */}
         <section aria-label="자동 트리아지">
           <div className="mb-1.5 flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">자동 트리아지 에이전트</h3>
             <span className="rounded-full border border-slate-200 px-1.5 py-px text-[9px] text-slate-400 dark:border-slate-700 dark:text-slate-500">
-              읽기 전용
+              휴먼 승인
             </span>
           </div>
           {triageAlerts.length === 0 ? (
@@ -285,46 +311,151 @@ export const CopilotPanel: React.FC<Props> = ({
             </p>
           ) : (
             <ul className="space-y-1.5">
-              {triageAlerts.map((alert) => (
-                <li
-                  key={alert.id}
-                  className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-950"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`rounded-full border px-1.5 py-px text-[9px] font-semibold ${
-                        alert.source === 'llm'
-                          ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
-                      }`}
-                    >
-                      {alert.source === 'llm' ? 'LLM 요약' : '결정론적 요약'}
-                    </span>
-                    <span className="text-[9px] text-slate-400 dark:text-slate-500">
-                      {formatRelativeTime(alert.createdAt)} · CRITICAL {alert.criticalCount} / WARNING {alert.warningCount}
-                    </span>
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
-                    {alert.summary}
-                  </p>
-                  {alert.recommendedActions.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {alert.recommendedActions.map((rec, index) => (
-                        <span
-                          key={`${alert.id}-${index}`}
-                          title={rec.rationale}
-                          className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px font-mono text-[9px] text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-400"
-                        >
-                          {rec.action} → {rec.target}
-                        </span>
-                      ))}
+              {triageAlerts.map((alert) => {
+                const evidenceOpen = evidenceOpenIds[alert.id] === true;
+                return (
+                  <li
+                    key={alert.id}
+                    className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full border px-1.5 py-px text-[9px] font-semibold ${
+                          alert.source === 'llm'
+                            ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                        }`}
+                      >
+                        {alert.source === 'llm' ? 'LLM 요약' : '결정론적 요약'}
+                      </span>
+                      <span className="text-[9px] text-slate-400 dark:text-slate-500">
+                        {formatRelativeTime(alert.createdAt)} · CRITICAL {alert.criticalCount} / WARNING {alert.warningCount}
+                      </span>
                     </div>
-                  )}
-                  <p className="mt-1 text-[9px] text-slate-400 dark:text-slate-500">
-                    제안 전용 — 실행은 위 Recommended Actions의 승인 모달로 수동 진행합니다.
-                  </p>
-                </li>
-              ))}
+                    <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+                      {alert.summary}
+                    </p>
+
+                    {/* [P1] 추천 조치별 원클릭 승인 — 승인 모달(서버 게이트)을 경유한다 */}
+                    {alert.recommendedActions.length > 0 && (
+                      <div className="mt-1.5 space-y-1">
+                        {alert.recommendedActions.map((rec, index) => {
+                          const recommendation = toTriageRecommendation(alert, rec, index);
+                          return (
+                            <div key={`${alert.id}-${index}`} className="flex items-center justify-between gap-1.5">
+                              <span
+                                title={rec.rationale}
+                                className="min-w-0 truncate rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px font-mono text-[9px] text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-400"
+                              >
+                                {rec.action} → {rec.target}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (recommendation) onExecuteRecommendation(recommendation, alert.evidence ?? null);
+                                }}
+                                disabled={!isAdmin || recommendation === null}
+                                title={
+                                  !isAdmin
+                                    ? 'SOAR 실행 승인에는 관리자 또는 responder 권한이 필요합니다'
+                                    : recommendation === null
+                                      ? '허용목록에 없는 액션은 승인할 수 없습니다'
+                                      : '증거 팩과 함께 승인 모달 열기'
+                                }
+                                className="shrink-0 rounded-md bg-blue-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-600"
+                              >
+                                승인
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* [P1] 증거 팩 펼침 — ATT&CK 매핑·유사 이벤트·판정 근거 */}
+                    {alert.evidence && (
+                      <div className="mt-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEvidenceOpenIds((prev) => ({ ...prev, [alert.id]: !evidenceOpen }))
+                          }
+                          aria-expanded={evidenceOpen}
+                          className="text-[10px] font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400"
+                        >
+                          {evidenceOpen ? '증거 팩 접기 ▴' : '증거 팩 펼치기 ▾'}
+                          <span className="ml-1 font-normal text-slate-400 dark:text-slate-500">
+                            (ATT&amp;CK {alert.evidence.attackMapping.length} · 유사 {alert.evidence.similarEventCount}건)
+                          </span>
+                        </button>
+                        {evidenceOpen && (
+                          <div className="mt-1 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/60 p-2 dark:border-slate-800 dark:bg-slate-950/40">
+                            {alert.evidence.attackMapping.length > 0 && (
+                              <div>
+                                <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                                  ATT&amp;CK 매핑
+                                </p>
+                                {alert.evidence.attackMapping.map((mapping) => (
+                                  <p
+                                    key={mapping.attackId}
+                                    className="mt-0.5 text-[10px] leading-relaxed text-slate-600 dark:text-slate-400"
+                                  >
+                                    <span className="font-mono font-semibold">{mapping.attackId}</span>
+                                    {mapping.techniqueName ? ` · ${mapping.techniqueName}` : ' · (카탈로그 미등록)'}
+                                    {mapping.tacticNames.length > 0 && ` · ${mapping.tacticNames.join(', ')}`}
+                                    {mapping.deprecatedOrRevoked && (
+                                      <span className="ml-1 font-semibold text-rose-600 dark:text-rose-400">
+                                        (폐기/취소 — 수동 확인 필요)
+                                      </span>
+                                    )}
+                                    <span className="ml-1 text-slate-400 dark:text-slate-500">· {mapping.eventCount}회</span>
+                                  </p>
+                                ))}
+                              </div>
+                            )}
+                            <div>
+                              <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                                유사 이벤트 {alert.evidence.similarEventCount}건
+                                {alert.evidence.similarEvents.length < alert.evidence.similarEventCount &&
+                                  ` (최근 ${alert.evidence.similarEvents.length}건 표시)`}
+                              </p>
+                              {alert.evidence.similarEvents.map((similar) => (
+                                <p
+                                  key={similar.eventId}
+                                  className="mt-0.5 truncate font-mono text-[9px] text-slate-500 dark:text-slate-400"
+                                >
+                                  {similar.eventId} · {similar.sourceIp || 'IP 미상'} · {similar.attackId}
+                                </p>
+                              ))}
+                            </div>
+                            {alert.evidence.reasoning.map((item, index) => (
+                              <div key={`${item.action}:${item.target}-${index}`}>
+                                <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                                  판정 근거 — {item.action} → {item.target}
+                                </p>
+                                <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
+                                  {item.steps.map((step, stepIndex) => (
+                                    <li
+                                      key={`${item.action}-${stepIndex}`}
+                                      className="text-[9px] leading-relaxed text-slate-500 dark:text-slate-400"
+                                    >
+                                      {step}
+                                    </li>
+                                  ))}
+                                </ol>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <p className="mt-1 text-[9px] text-slate-400 dark:text-slate-500">
+                      승인 시에도 실행 기록은 감사 로그에 영구 보존되며, 서버 승인 게이트(approved + 역할 검증)를 통과해야 합니다.
+                    </p>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

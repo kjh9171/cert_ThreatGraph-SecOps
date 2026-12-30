@@ -15,6 +15,16 @@
 import { isIP } from 'node:net';
 import { getPersistStore } from '../db/persistStore.ts';
 import { generateCopilotAnswer, type CopilotEvidenceItem } from './copilotLlm.ts';
+// [P1] 증거 팩 — ATT&CK 공식 카탈로그(빌드 타임 변환 산출물, 버전 핀)와 공유 타입.
+// attackCatalog.ts는 프론트엔드 번들 제외 원칙(헤더 주석)을 지키되, 서버(tsx)에서는
+// check-attack-ids.ts와 동일한 selective import 선례대로 사용한다.
+import { OFFICIAL_TACTICS, OFFICIAL_TECHNIQUES } from '../../src/data/generated/attackCatalog.ts';
+import type {
+  TriageAttackMapping,
+  TriageEvidencePack,
+  TriageReasoning,
+  TriageSimilarEvent,
+} from '../../src/types/security.ts';
 
 /** 트리아지 이력의 감사 로그 action 값 — loadAudit(actionPrefix) 필터와 일치. */
 export const TRIAGE_AGENT_AUDIT_ACTION = 'agent_triage';
@@ -124,6 +134,181 @@ export function deriveTriageRecommendedActions(
   return recommendedActions;
 }
 
+// ---------------------------------------------------------------------------
+// [P1 트리아지 증거 팩] ATT&CK 매핑 · 유사 이벤트 · 판정 근거(reasoning trace)
+//
+// 원칙:
+// - 카탈로그 매핑은 버전 핀된 공식 산출물만 사용한다. 미등록 ID는 techniqueName=null
+//   로 정직 표기하고, 폐기/취소 기법은 deprecatedOrRevoked=true로 무효 표시한다
+//   (추측 매핑 금지 — check-attack 규율과 동일).
+// - 유사 이벤트는 persistStore.loadEvents(tenantId)의 테넌트 스코프 결과에서만 조회한다
+//   (크로스 테넌트 조회 구조적으로 불가). 원시 로그(payload)는 노출하지 않고
+//   toTriageSourceEvent로 추출한 구조화 필드만 싣는다.
+// - reasoning trace는 결정론적 한국어 단계다. LLM 산출물을 근거로 삼지 않는다.
+// ---------------------------------------------------------------------------
+
+/** 기법 ID → 카탈로그 항목(폐기/취소 포함 전체 — 무효 판별까지 한 번에 수행) */
+const TECHNIQUE_BY_ID = new Map(OFFICIAL_TECHNIQUES.map((technique) => [technique.id, technique]));
+
+/** 전술 ID → 카탈로그 항목(폐기 전술 제외) */
+const TACTIC_BY_ID = new Map(
+  OFFICIAL_TACTICS.filter((tactic) => !tactic.deprecated).map((tactic) => [tactic.id, tactic])
+);
+
+/** 증거 팩에 싣는 기법 매핑 상한(가독성 + detail 크기). */
+const EVIDENCE_MAX_ATTACKS = 5;
+
+/** 증거 팩에 싣는 유사 이벤트 목록 상한(총 건수는 similarEventCount로 별도 표기). */
+const EVIDENCE_MAX_SIMILAR = 10;
+
+/**
+ * 플래그 이벤트의 기법 ID를 공식 카탈로그에 매핑한다.
+ * 출현 횟수 상위 최대 EVIDENCE_MAX_ATTACKS건. 카탈로그 미등록 기법은
+ * techniqueName=null로 남긴다(화면에서 '카탈로그 미등록'으로 정직 표기).
+ */
+export function buildTriageAttackMapping(flagged: TriageSourceEvent[]): TriageAttackMapping[] {
+  const counts = new Map<string, number>();
+  for (const event of flagged) {
+    if (!event.attackId || event.attackId === 'UNKNOWN') continue;
+    counts.set(event.attackId, (counts.get(event.attackId) ?? 0) + 1);
+  }
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, EVIDENCE_MAX_ATTACKS);
+  return top.map(([attackId, eventCount]) => {
+    const technique = TECHNIQUE_BY_ID.get(attackId);
+    const tacticIds = technique ? technique.tacticIds : [];
+    return {
+      attackId,
+      techniqueName: technique ? technique.name : null,
+      tacticIds,
+      tacticNames: tacticIds
+        .map((id) => TACTIC_BY_ID.get(id)?.name)
+        .filter((name): name is string => typeof name === 'string'),
+      deprecatedOrRevoked: technique ? technique.deprecated || technique.revoked : false,
+      eventCount,
+    };
+  });
+}
+
+/**
+ * 현재 배치 외 '유사 이벤트'를 조회한다 — 동일 소스 IP 또는 동일 기법이 1개 이상
+ * 일치하는 테넌트 이벤트. loadEvents(tenantId)는 테넌트 스코프이므로 교차 테넌트
+ * 노출은 구조적으로 차단된다. 스토어 장애 시에도 트리아지 산출물을 지키기 위해
+ * 빈 결과로 강등한다(throws 하지 않음).
+ */
+export async function buildTriageSimilarEvents(
+  tenantId: string,
+  flagged: TriageSourceEvent[]
+): Promise<{ events: TriageSimilarEvent[]; count: number }> {
+  const flaggedIds = new Set(flagged.map((event) => event.id));
+  const sourceIps = new Set(
+    flagged.map((event) => event.sourceIp).filter((ip) => ip !== '' && ip !== 'Unknown')
+  );
+  const attackIds = new Set(
+    flagged.map((event) => event.attackId).filter((id) => id !== '' && id !== 'UNKNOWN')
+  );
+  try {
+    const persisted = await getPersistStore().loadEvents(tenantId);
+    const matched: TriageSimilarEvent[] = [];
+    const seenIds = new Set<string>();
+    for (const row of persisted) {
+      if (flaggedIds.has(row.id) || seenIds.has(row.id)) continue;
+      const ev = toTriageSourceEvent(row.id, row.payload);
+      const ipMatch = ev.sourceIp !== '' && sourceIps.has(ev.sourceIp);
+      const attackMatch = ev.attackId !== 'UNKNOWN' && attackIds.has(ev.attackId);
+      if (!ipMatch && !attackMatch) continue;
+      seenIds.add(row.id);
+      matched.push({
+        eventId: row.id,
+        sourceIp: ev.sourceIp,
+        attackId: ev.attackId,
+        threatLevel: ev.threatLevel,
+        timestamp: ev.timestamp,
+      });
+    }
+    // ISO-8601 문자열은 사전순 == 시간순 — 최신순 정렬 후 상한 자른다.
+    matched.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
+    return { events: matched.slice(0, EVIDENCE_MAX_SIMILAR), count: matched.length };
+  } catch (err) {
+    console.warn('[triage-agent] 유사 이벤트 조회 실패 — 증거 팩을 빈 상태로 강등:', err);
+    return { events: [], count: 0 };
+  }
+}
+
+/**
+ * 추천 조치별 결정론적 한국어 판정 근거(reasoning trace)를 파생한다.
+ * 각 단계는 사람이 승인 전에 검증할 수 있는 사실(출현 횟수·카탈로그 매핑·유사 이벤트
+ * 수)만 인용하며, 실행은 승인 게이트를 통과해야 함을 명시한다.
+ */
+export function buildTriageReasoning(
+  flagged: TriageSourceEvent[],
+  recommendedActions: TriageRecommendedAction[],
+  attackMapping: TriageAttackMapping[],
+  similarEventCount: number
+): TriageReasoning[] {
+  const srcIpCounts = new Map<string, number>();
+  let criticalCount = 0;
+  for (const event of flagged) {
+    if (event.threatLevel === 'CRITICAL') criticalCount += 1;
+    if (isExternalPublicIp(event.sourceIp)) {
+      srcIpCounts.set(event.sourceIp, (srcIpCounts.get(event.sourceIp) ?? 0) + 1);
+    }
+  }
+  const attackLabel =
+    attackMapping.length > 0
+      ? attackMapping
+          .map((m) => `${m.attackId}${m.techniqueName ? `(${m.techniqueName})` : '(카탈로그 미등록)'}`)
+          .join(', ')
+      : 'ATT&CK 매핑 없음(기법 미상)';
+
+  return recommendedActions.map((rec) => {
+    const steps: string[] = [];
+    if (rec.action === 'block_ip') {
+      const count = srcIpCounts.get(rec.target) ?? 0;
+      steps.push(
+        `플래그 이벤트 ${flagged.length}건 중 외부 공용 IP ${rec.target}이(가) ${count}회 출현`
+      );
+      steps.push(`ATT&CK 매핑: ${attackLabel}`);
+      steps.push(
+        similarEventCount > 0
+          ? `유사 이벤트 ${similarEventCount}건(동일 소스 IP 또는 기법)이 현재 배치 외 확인됨`
+          : '동일 소스 IP/기법의 유사 이벤트는 감지되지 않음(단발성 출현 가능)'
+      );
+      steps.push(
+        `block_ip 실행 시 해당 IP의 유입 트래픽이 차단됩니다. 실행은 승인 게이트(approved:true + admin/responder 역할)를 통과해야 합니다.`
+      );
+    } else if (rec.action === 'notify_telegram') {
+      steps.push(`CRITICAL 등급 이벤트 ${criticalCount}건 감지`);
+      steps.push(`ATT&CK 매핑: ${attackLabel}`);
+      steps.push(`보안 담당자 채널로 즉시 통보하며, 실행 이력은 감사 로그에 기록됩니다.`);
+    } else {
+      steps.push(rec.rationale);
+      steps.push(
+        `실행은 승인 게이트(approved:true + admin/responder 역할)를 통과해야 합니다.`
+      );
+    }
+    return { action: rec.action, target: rec.target, steps };
+  });
+}
+
+/**
+ * runTriageForBatch용 증거 팩 조립 — 매핑은 동기, 유사 이벤트는 스토어 조회(비동기).
+ * similarCount는 reasoning에도 인용되므로 조립 순서에 의미가 있다.
+ */
+async function buildTriageEvidencePack(
+  tenantId: string,
+  flagged: TriageSourceEvent[],
+  recommendedActions: TriageRecommendedAction[]
+): Promise<TriageEvidencePack> {
+  const attackMapping = buildTriageAttackMapping(flagged);
+  const similar = await buildTriageSimilarEvents(tenantId, flagged);
+  return {
+    attackMapping,
+    similarEvents: similar.events,
+    similarEventCount: similar.count,
+    reasoning: buildTriageReasoning(flagged, recommendedActions, attackMapping, similar.count),
+  };
+}
+
 /** runTriageForBatch 산출물 — 테스트 단정과 감사 로그 detail 의 단일 소스. */
 export interface TriageRunResult {
   summary: string;
@@ -133,6 +318,8 @@ export interface TriageRunResult {
   criticalCount: number;
   warningCount: number;
   eventIds: string[];
+  /** [P1] 증거 팩 — ATT&CK 매핑·유사 이벤트·판정 근거(원클릭 승인 검증용) */
+  evidence: TriageEvidencePack;
 }
 
 const lastLlmAtMsByTenant = new Map<string, number>();
@@ -173,6 +360,11 @@ export async function runTriageForBatch(
   const topAttack = [...attackCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 
   const recommendedActions = deriveTriageRecommendedActions(flagged);
+
+  // [P1] 증거 팩 조립 — ATT&CK 매핑(동기) + 유사 이벤트(테넌트 스코프 스토어 조회).
+  // 실패 시에도 트리아지 산출물(요약·추천)은 유지되어야 하므로 buildTriageSimilarEvents
+  // 는 예외를 던지지 않고 빈 결과로 강등한다.
+  const evidence = await buildTriageEvidencePack(tenantId, flagged, recommendedActions);
 
   // 1차: 결정론적 요약(항상 생성 — LLM 실패 시 이 값이 최종 산출물이 된다).
   let summary =
@@ -233,6 +425,7 @@ export async function runTriageForBatch(
     criticalCount,
     warningCount,
     eventIds: flagged.map((event) => event.id),
+    evidence,
   };
 
   await getPersistStore().writeAudit(tenantId, {
@@ -248,6 +441,7 @@ export async function runTriageForBatch(
       source,
       model,
       recommendedActions,
+      evidence,
     },
   });
 
