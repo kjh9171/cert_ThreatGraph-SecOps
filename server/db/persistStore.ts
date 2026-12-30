@@ -501,7 +501,15 @@ export function getPersistStore(): PersistStore {
   if (storeInstance) return storeInstance;
   const databaseUrl = process.env.DATABASE_URL;
   if (databaseUrl) {
-    const pool = new Pool({ connectionString: databaseUrl });
+    const pool = new Pool({
+      connectionString: databaseUrl,
+      // [신뢰성] Neon 서버리스 특성 대응: 동시 연결 상한(빌더 플랜 제한)과
+      // 유휴 연결 회수를 짧게 잡아 커넥션 끊김(exit 129)을 예방한다.
+      // 연결 획득은 5초 내 실패를 즉시 알리고, 다음 요청이 새 연결로 재시도한다.
+      max: 3,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 5_000,
+    });
     // [신뢰성] Neon은 유휴(connection idle) DB 연결을 강제 종료한다. 유휴 클라이언트의
     // 'error' 이벤트가 핸들러 없이 발생하면 uncaught exception으로 서버리스 함수가
     // 죽는다(운영 로그에서 "terminating connection due to administrator command"

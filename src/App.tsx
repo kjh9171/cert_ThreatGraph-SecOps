@@ -462,7 +462,11 @@ export default function App() {
   const [authEpoch, setAuthEpoch] = useState(0);
   // [Phase 1] SOAR 실행 권한 — DEMO_MODE는 시뮬레이션 관리자, 프로덕션은 세션 역할로 판정.
   // 서버의 requireRole('admin')이 1차 방어선이고, 이 프론트엔드 판정은 UI 게이트(2차) 전용이다.
-  const isAdmin = DEMO_MODE || session?.user.role?.toLowerCase() === 'admin';
+  const sessionRole = session?.user.role?.toLowerCase() ?? '';
+  const isAdmin = DEMO_MODE || sessionRole === 'admin';
+  // SOAR 승인 실행 게이트 — 관리자 + 전담 대응자(responder). 서버의
+  // requireRole('admin', 'responder')와 동일한 허용 목록을 유지한다.
+  const canApproveSoar = isAdmin || sessionRole === 'responder';
 
   // [운영 시뮬레이션] 프로덕션에서 admin이 로컬 데모와 같은 시드 데이터로 전 메뉴를
   // 확인하는 일회성 모드. 클라이언트 상태에만 적용하며 서버에 영속화하지 않는다
@@ -1879,7 +1883,8 @@ export default function App() {
                     org={platformOrg}
                     executions={soarExecutions}
                     loading={!DEMO_MODE && Boolean(session) && soarDataLoading}
-                    isAdmin={isAdmin}
+                    // SOAR 승인 실행 게이트 — 관리자 + responder(서버 requireRole과 동일 목록).
+                    isAdmin={canApproveSoar}
                     onExecuteRecommendation={(rec) => setSoarApproval(rec)}
                     onRefresh={() => {
                       void refreshPipelineData();

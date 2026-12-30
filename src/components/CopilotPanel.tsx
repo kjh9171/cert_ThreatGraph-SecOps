@@ -29,7 +29,7 @@ import { Card } from './SecOpsShared';
  * 구성:
  * 1. 위협 요약 — 조직 Risk Score/활성 위협 수(현재 대시보드와 단일 소스 공유)
  * 2. Recommended Actions — 결정론적 규칙으로 파생된 SOAR 추천 체크리스트
- *    (admin만 실행 가능 → 승인 모달 → POST /api/v1/soar/execute)
+ *    (admin/responder만 실행 가능 → 승인 모달 → POST /api/v1/soar/execute)
  * 3. Q&A — [Phase 2] 서버 LLM 대화형(/api/v1/copilot/ask, 루프백 전용·근거 인용
  *    가드)을 먼저 시도하고, 도달 불가/가드 폐기 시 결정론적 규칙 Q&A로 폴백한다
  *    (데이터 외 추측 금지 원칙 유지). 답변 출처(source)를 함께 표기한다.
@@ -212,7 +212,7 @@ export const CopilotPanel: React.FC<Props> = ({
               </span>
             </h3>
             {!isAdmin && (
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">관리자 승인 필요</span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">관리자/responder 승인 필요</span>
             )}
           </div>
           {recommendations.length === 0 ? (
@@ -253,7 +253,7 @@ export const CopilotPanel: React.FC<Props> = ({
                         type="button"
                         onClick={() => onExecuteRecommendation(rec)}
                         disabled={!isAdmin}
-                        title={isAdmin ? '실행 승인 모달 열기' : 'SOAR 실행에는 관리자 권한이 필요합니다'}
+                        title={isAdmin ? '실행 승인 모달 열기' : 'SOAR 실행에는 관리자 또는 responder 권한이 필요합니다'}
                         className="shrink-0 rounded-md bg-blue-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-600"
                       >
                         실행

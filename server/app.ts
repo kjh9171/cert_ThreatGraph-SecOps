@@ -72,6 +72,8 @@ import {
 import { requireAuth, requireRole, tenantIdOf, resolveRequestSession } from './authMiddleware.ts';
 // [Step 1] 인제스트 파이프라인 — 웹훅 라우터 + Redis/인메모리 큐 + 탐지 컨슈머.
 import { mountIngestion } from './ingestion/ingestRouter.ts';
+import { getQueueDiagnostics } from './ingestion/queueAdapter.ts';
+import { getFormatStats } from './ingestion/pipeline.ts';
 import { toNodeHandler } from 'better-auth/node';
 // [Phase 1] SOAR 실행 타깃 검증 — IP/CIDR 파싱은 node:net의 isIP만 사용(정규식 재발명 금지).
 import { isIP } from 'node:net';
@@ -152,6 +154,29 @@ function isValidPrefix(prefix: string, ipVersion: number): boolean {
   const max = ipVersion === 6 ? 128 : 32;
   const value = Number(prefix);
   return value >= 0 && value <= max;
+}
+
+/**
+ * 추천 조치(Copilot 분석) 대상 판별 — 외부 공용 IP만 block_ip 후보로 삼는다.
+ * 사설(RFC1918)/루프백/링크 로컬/CGNAT 대역과 'Unknown'·비IP 값은 제외한다.
+ * SOAR 실행 자체는 서버의 approved+requireRole 게이트가 별도 강제한다.
+ */
+function isExternalPublicIp(value: string): boolean {
+  if (!value || value === 'Unknown') return false;
+  const version = isIP(value);
+  if (version === 0) return false;
+  if (version === 6) {
+    const lower = value.toLowerCase();
+    if (lower === '::1' || lower.startsWith('fe80') || /^f[cd]/.test(lower)) return false;
+    return true;
+  }
+  const [a, b] = value.split('.').map(Number);
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 169 && b === 254) return false; // 링크 로컬
+  if (a === 172 && b >= 16 && b <= 31) return false; // RFC1918
+  if (a === 192 && b === 168) return false; // RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT(RFC6598)
+  return true;
 }
 
 /**
@@ -2053,7 +2078,9 @@ ${capecCatalog}
   const normalizeUserRoleInput = (value: unknown): UserRole | null => {
     if (typeof value !== 'string') return null;
     const lower = value.trim().toLowerCase();
-    return lower === 'admin' || lower === 'analyst' || lower === 'viewer' ? (lower as UserRole) : null;
+    return lower === 'admin' || lower === 'analyst' || lower === 'viewer' || lower === 'responder'
+      ? (lower as UserRole)
+      : null;
   };
 
   /** 이메일 경계 검증(길이+형식) — 소문자 정규화. 잘못되면 null. */
@@ -2628,6 +2655,265 @@ ${capecCatalog}
   });
 
   // =========================================================================
+  // [Master] 대시보드 요약 — GET /api/v1/dashboard/summary
+  // 테넌트 스코프로 영속 이벤트를 집계한다: 위험도 평균/최대, 위협 등급 분포,
+  // 최근 7일 일별 시계열, 상위 외부 소스 IP, 인제스트 버퍼 큐 진단 + 포맷 통계.
+  // 오탐 라벨(BENIGN) 이벤트는 위험도 집계에서 제외한다("오탐/억제 제외").
+  // 전역 requireAuth 게이트 뒤에서 동작하며 다른 테넌트 데이터는 절대 포함하지
+  // 않는다(store 호출 자체가 tenantId 스코프).
+  // =========================================================================
+  app.get('/api/v1/dashboard/summary', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      const [persisted, labels] = await Promise.all([
+        getPersistStore().loadEvents(tenantId),
+        getPersistStore().loadLabels(tenantId),
+      ]);
+      // 오탐(BENIGN) 이벤트는 위험도·등급·시계열 집계에서 제외한다.
+      const active = persisted.filter((row) => labels[row.id] !== 'BENIGN');
+
+      const DAY_MS = 86_400_000;
+      const now = Date.now();
+      const threatLevels: Record<string, number> = { SAFE: 0, CAUTION: 0, WARNING: 0, CRITICAL: 0 };
+      const dayBuckets = new Map<string, number>();
+      const srcIpCounts = new Map<string, number>();
+      let riskSum = 0;
+      let riskMax = 0;
+      let riskSamples = 0;
+
+      for (const row of active) {
+        const payload = (row.payload ?? {}) as Record<string, unknown>;
+        const level = typeof payload.threatLevel === 'string' ? payload.threatLevel : '';
+        if (level in threatLevels) threatLevels[level] += 1;
+
+        const score =
+          typeof payload.assetRiskScore === 'number'
+            ? payload.assetRiskScore
+            : typeof payload.combinedScore === 'number'
+              ? payload.combinedScore * 100
+              : 0;
+        riskSum += score;
+        riskMax = Math.max(riskMax, score);
+        riskSamples += 1;
+
+        const tsMs =
+          typeof payload.timestamp === 'string' ? Date.parse(payload.timestamp) : Number.NaN;
+        if (Number.isFinite(tsMs) && now - tsMs >= 0 && now - tsMs <= 7 * DAY_MS) {
+          const day = new Date(tsMs).toISOString().slice(0, 10);
+          dayBuckets.set(day, (dayBuckets.get(day) ?? 0) + 1);
+        }
+
+        const srcIp = typeof payload.sourceIp === 'string' ? payload.sourceIp : '';
+        if (isExternalPublicIp(srcIp)) {
+          srcIpCounts.set(srcIp, (srcIpCounts.get(srcIp) ?? 0) + 1);
+        }
+      }
+
+      // 최근 7일(오늘 포함) 일별 버킷 — 없는 날은 0으로 채워 시계열 간격을 일정하게 유지.
+      const timeSeries: Array<{ day: string; count: number }> = [];
+      for (let i = 6; i >= 0; i -= 1) {
+        const day = new Date(now - i * DAY_MS).toISOString().slice(0, 10);
+        timeSeries.push({ day, count: dayBuckets.get(day) ?? 0 });
+      }
+      const topSourceIps = [...srcIpCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([ip, count]) => ({ ip, count }));
+
+      const queue = getQueueDiagnostics();
+      res.json({
+        generatedAt: new Date().toISOString(),
+        totals: {
+          stored: persisted.length,
+          active: active.length,
+          excludedFalsePositive: persisted.length - active.length,
+        },
+        riskScore: {
+          average: riskSamples > 0 ? Math.round((riskSum / riskSamples) * 10) / 10 : 0,
+          max: Math.round(riskMax * 10) / 10,
+          samples: riskSamples,
+        },
+        threatLevels,
+        timeSeries,
+        topSourceIps,
+        ingest: {
+          queue: {
+            backend: queue.backend,
+            depth: queue.depth,
+            enqueued: queue.enqueued,
+            consumed: queue.consumed,
+            dropped: queue.dropped,
+            errors: queue.errors,
+            eps: queue.eps,
+            redisConnected: queue.redisConnected,
+          },
+          formats: getFormatStats(tenantId),
+        },
+      });
+    } catch (err) {
+      console.error('[v1/dashboard/summary] 조회 실패:', err);
+      res.status(500).json({ error: '대시보드 요약을 불러오지 못했습니다.' });
+    }
+  });
+
+  // =========================================================================
+  // [Master] Copilot 이벤트 분석 — POST /api/v1/copilot/analyze
+  // 최신 이벤트 20건(테넌트 스코프)을 조회해 결정론적 요약 + 추천 조치 JSON을
+  // 반환한다. LLM(루프백 전용 copilotLlm)이 가능하면 자연어 요약을 부여하고,
+  // 쿨다운/한도/장애 시 결정론적 요약으로 폴백한다(503을 던지지 않는다).
+  // 추천 조치는 SOAR 승인 실행(approved:true + admin/responder)의 대상이 된다.
+  // 분석 결과는 audit_logs(action='copilot_analyze')에 비차단 기록한다.
+  // =========================================================================
+  app.post('/api/v1/copilot/analyze', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      // loadEvents는 created_at 내림차순 정렬 — 선두 20건이 곧 최신 이벤트다.
+      const persisted = await getPersistStore().loadEvents(tenantId);
+      const recent = persisted.slice(0, 20);
+
+      const levelCounts: Record<string, number> = {};
+      const attackCounts = new Map<string, number>();
+      const srcIpCounts = new Map<string, number>();
+      let criticalCount = 0;
+      let riskSum = 0;
+      let riskSamples = 0;
+
+      for (const row of recent) {
+        const payload = (row.payload ?? {}) as Record<string, unknown>;
+        const level = typeof payload.threatLevel === 'string' ? payload.threatLevel : 'UNKNOWN';
+        levelCounts[level] = (levelCounts[level] ?? 0) + 1;
+        if (level === 'CRITICAL') criticalCount += 1;
+
+        const attackId = typeof payload.attackId === 'string' ? payload.attackId : '';
+        if (attackId && attackId !== 'UNKNOWN') {
+          attackCounts.set(attackId, (attackCounts.get(attackId) ?? 0) + 1);
+        }
+        const srcIp = typeof payload.sourceIp === 'string' ? payload.sourceIp : '';
+        if (isExternalPublicIp(srcIp)) {
+          srcIpCounts.set(srcIp, (srcIpCounts.get(srcIp) ?? 0) + 1);
+        }
+        const score =
+          typeof payload.assetRiskScore === 'number'
+            ? payload.assetRiskScore
+            : typeof payload.combinedScore === 'number'
+              ? payload.combinedScore * 100
+              : 0;
+        riskSum += score;
+        riskSamples += 1;
+      }
+
+      const avgRisk = riskSamples > 0 ? Math.round((riskSum / riskSamples) * 10) / 10 : 0;
+      const dominantLevel =
+        Object.entries(levelCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'UNKNOWN';
+      const topAttack = [...attackCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+
+      // 결정론적 추천 조치 — 외부 IP 상위 3개 block_ip + CRITICAL 존재 시 통보.
+      const recommendedActions: Array<{ action: string; target: string; rationale: string }> = [];
+      const topIps = [...srcIpCounts.entries()].sort((a, b) => b[1] - a[1]);
+      for (const [ip, count] of topIps.slice(0, 3)) {
+        recommendedActions.push({
+          action: 'block_ip',
+          target: ip,
+          rationale: `최근 20건 중 ${count}회 출현한 외부 소스 IP`,
+        });
+      }
+      if (criticalCount > 0) {
+        recommendedActions.push({
+          action: 'notify_telegram',
+          target: 'security-channel',
+          rationale: `CRITICAL 등급 이벤트 ${criticalCount}건 감지`,
+        });
+      }
+
+      // LLM enrichment — 쿨다운/한도/장애 시 null 반환이 정상 경로다(폴백).
+      const evidence = recent.slice(0, 5).map((row) => {
+        const payload = (row.payload ?? {}) as Record<string, unknown>;
+        return {
+          id: row.id,
+          attackId: typeof payload.attackId === 'string' ? payload.attackId : 'UNKNOWN',
+          attackType: typeof payload.attackId === 'string' ? payload.attackId : 'UNKNOWN',
+          srcIp: typeof payload.sourceIp === 'string' ? payload.sourceIp : 'Unknown',
+          dstAssetName:
+            typeof payload.targetAssetName === 'string'
+              ? payload.targetAssetName
+              : typeof payload.assetId === 'string'
+                ? payload.assetId
+                : 'Unknown',
+          riskScore:
+            typeof payload.assetRiskScore === 'number'
+              ? payload.assetRiskScore
+              : typeof payload.combinedScore === 'number'
+                ? payload.combinedScore * 100
+                : 0,
+          timestamp: typeof payload.timestamp === 'string' ? payload.timestamp : '',
+        };
+      });
+
+      let llmSummary: string | null = null;
+      let llmModel: string | null = null;
+      if (recent.length > 0) {
+        try {
+          const llmResult = await generateCopilotAnswer(
+            tenantId,
+            '다음 보안 이벤트 요약을 한국어 3문장으로 분석하고, 최상위 위험에 대한 대응 방향을 제시해 주세요.',
+            {
+              org: { score: avgRisk, level: dominantLevel, eventCount: recent.length, topAttackType: topAttack },
+              totalActive: recent.length,
+              evidence,
+            }
+          );
+          if (llmResult) {
+            llmSummary = llmResult.answer;
+            llmModel = llmResult.model;
+          }
+        } catch (err) {
+          console.warn('[v1/copilot/analyze] LLM 요약 실패 — 결정론적 폴백:', err);
+        }
+      }
+
+      const deterministicSummary =
+        recent.length === 0
+          ? '분석할 이벤트가 없습니다. 인제스트 웹훅으로 로그를 수신하면 이곳에 요약을 표시합니다.'
+          : `최근 ${recent.length}건 중 CRITICAL ${criticalCount}건, 주요 등급 ${dominantLevel}, 평균 위험도 ${avgRisk}점` +
+            (topAttack ? `, 최다 공격 기법 ${topAttack}` : '') +
+            (recommendedActions.length > 0
+              ? `. 추천 조치 ${recommendedActions.length}건(외부 IP 차단·통보)을 확인하세요.`
+              : '. 즉시 조치가 필요하지 않은 상태로 판단됩니다.');
+
+      // 분석 이력 기록(audit_logs 재사용 — CopilotChat 저장). 비차단: 실패가 응답을 죽이지 않는다.
+      void getPersistStore()
+        .writeAudit(tenantId, {
+          actorEmail: req.auth?.email ?? 'copilot@system.local',
+          action: 'copilot_analyze',
+          detail: {
+            analyzedCount: recent.length,
+            recommendedActions: recommendedActions.length,
+            source: llmSummary ? 'llm' : 'deterministic',
+            criticalCount,
+          },
+        })
+        .catch((err: unknown) => {
+          console.error('[v1/copilot/analyze] 감사 로그 기록 실패:', err);
+        });
+
+      res.json({
+        ok: true,
+        source: llmSummary ? 'llm' : 'deterministic',
+        model: llmModel,
+        summary: llmSummary ?? deterministicSummary,
+        recommendedActions,
+        levelCounts,
+        avgRiskScore: avgRisk,
+        analyzedCount: recent.length,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('[v1/copilot/analyze] 실패:', err);
+      res.status(500).json({ error: '이벤트 분석에 실패했습니다.' });
+    }
+  });
+
+  // =========================================================================
   // [F09] 관리자 전용 LLM 설정 API — 테넌트별 스위치 + 일일 한도.
   // requireRole('admin')으로 보호: analyst/viewer는 403.
   // =========================================================================
@@ -2760,8 +3046,9 @@ ${capecCatalog}
   // 설계 결정:
   // - 실행 기록은 audit_logs 테이블을 재사용한다(action='soar_executed') — 신규 테이블
   //   마이그레이션 부담이 없고, 테넌트별 감사 보존정책(1~2년)이 자동 적용된다.
-  // - requireRole('admin') + approved:true 이중 게이트 — UI 확인 체크박스는 신뢰하지
-  //   않고 서버에서 재검증한다.
+  // - requireRole('admin', 'responder') + approved:true 이중 게이트 — UI 확인
+  //   체크박스는 신뢰하지 않고 서버에서 재검증한다. 파괴적 액션(block_ip/
+  //   isolate_subnet/revoke_credentials)은 관리자 또는 전담 대응자(responder)만 실행한다.
   // - notify_telegram만 실제 외부 전송(connectorStatus='sent'/'failed'), 나머지 4개는
   //   커넥터 미배선 상태에서 connectorStatus='pending'으로 정직 표기한다.
   // - [Phase 2] 감사 기록 성공 후 SOAR_WEBHOOK_URL(운영자 설정)로 실행/실패를
@@ -2769,7 +3056,7 @@ ${capecCatalog}
   // - [Phase 2] SOAR_CONNECTOR_URL 설정 시 notify_telegram 외 액션을 운영자
   //   커넥터 엔드포인트에 위임한다(성공 sent / 실패 failed+502). 미설정이면 pending 유지.
   // =========================================================================
-  app.post('/api/v1/soar/execute', requireRole('admin'), async (req, res) => {
+  app.post('/api/v1/soar/execute', requireRole('admin', 'responder'), async (req, res) => {
     const tenantId = tenantIdOf(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
 

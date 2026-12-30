@@ -468,7 +468,7 @@ export interface ApiKeyRecord {
   lastUsedAt: string | null;
 }
 
-export type UserRole = 'ADMIN' | 'ANALYST' | 'VIEWER';
+export type UserRole = 'ADMIN' | 'ANALYST' | 'VIEWER' | 'RESPONDER';
 export type UserStatus = 'ACTIVE' | 'LOCKED';
 
 export interface AppUser {

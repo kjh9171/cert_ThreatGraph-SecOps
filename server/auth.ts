@@ -24,8 +24,13 @@ import { admin as adminPlugin } from 'better-auth/plugins';
 type BetterAuthInstance = ReturnType<typeof betterAuth>;
 import { Pool } from 'pg';
 
-export type UserRole = 'admin' | 'analyst' | 'viewer';
-export const AUTH_ROLES: readonly UserRole[] = ['admin', 'analyst', 'viewer'] as const;
+export type UserRole = 'admin' | 'analyst' | 'viewer' | 'responder';
+export const AUTH_ROLES: readonly UserRole[] = [
+  'admin',
+  'analyst',
+  'viewer',
+  'responder',
+] as const;
 
 export interface AuthSession {
   userId: string;
@@ -38,7 +43,7 @@ export const SESSION_COOKIE_NAME = 'tg_session';
 const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7일
 
 export function isKnownRole(value: unknown): value is UserRole {
-  return value === 'admin' || value === 'analyst' || value === 'viewer';
+  return value === 'admin' || value === 'analyst' || value === 'viewer' || value === 'responder';
 }
 
 /**

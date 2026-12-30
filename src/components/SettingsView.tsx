@@ -392,7 +392,7 @@ export const SettingsView: React.FC<Props> = (props) => {
                           }}
                           className={inputCls} aria-label="역할"
                         >
-                          {(['ADMIN', 'ANALYST', 'VIEWER'] as UserRole[]).map((r) => <option key={r} value={r}>{r}</option>)}
+                          {(['ADMIN', 'ANALYST', 'VIEWER', 'RESPONDER'] as UserRole[]).map((r) => <option key={r} value={r}>{r}</option>)}
                         </select>
                       </td>
                       <td className="py-2.5 pr-3"><span className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${u.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300'}`}>{u.status}</span></td>
@@ -430,7 +430,7 @@ export const SettingsView: React.FC<Props> = (props) => {
                 <input value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="이름" className={inputCls} autoComplete="off" />
                 <input value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="이메일" type="email" className={inputCls} autoComplete="off" />
                 <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as UserRole)} className={inputCls} aria-label="초대 역할">
-                  {(['ADMIN', 'ANALYST', 'VIEWER'] as UserRole[]).map((r) => <option key={r} value={r}>{r}</option>)}
+                  {(['ADMIN', 'ANALYST', 'VIEWER', 'RESPONDER'] as UserRole[]).map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
                 <div className="flex gap-1.5">
                   <input value={invitePassword} onChange={(e) => setInvitePassword(e.target.value)} placeholder="초기 비밀번호 (10자 이상)" className={inputCls + ' flex-1 font-mono'} autoComplete="off" />
