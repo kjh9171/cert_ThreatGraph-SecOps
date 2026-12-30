@@ -1,6 +1,6 @@
 # ThreatGraph SecOps — 완료 매트릭스와 다음 단계 (PM 상태 문서)
 
-> 갱신: 2026-12-30 · 기준: `main` HEAD `f43ec75` · 검증: lint 0에러 · build 성공 · 테스트 183/183 · CI green · Docker Compose 배포 완료(로컬 127.0.0.1:13100)
+> 갱신: 2026-12-30 · 기준: `main` HEAD `1c8df4d` · 검증: lint 0에러 · build 성공 · 테스트 188/188 · CI green · Docker Compose 배포 완료(로컬 127.0.0.1:13100)
 
 ## 0. Phase 1 — 6단계 데이터 흐름 가시화 (2026-12-29 완료)
 
@@ -64,6 +64,7 @@
 | `dde1175` | 마스터 지시서 안정화 — 커넥션풀 튜닝(max 3)·AUTH_SECRET fail-closed·responder 롤+SOAR 게이트·`dashboard/summary`·`copilot/analyze`·`test-9formats.ts` 라이브 PASS (174/174) |
 | `d1bcd37` | P0 트리아지 에이전트(읽기 전용) — 인제스트 후 CRITICAL/WARNING 자동 트리아지(`agent_triage` 감사 기록, LLM 쿨다운/결정론 폴백/킬스위치)·`GET /api/v1/triage/alerts`·Copilot 패널 섹션 + 테스트 6건 (180/180). 라이브 배선 검증(블랙리스트 IP→WARNING→triage 기록) 완료 |
 | `f43ec75` | 보안 에이전트 P1 — 증거 팩 원클릭 승인 — 트리아지 산출물에 ATT&CK 매핑(공식 카탈로그 버전 핀·미등록 정직 표기)·유사 이벤트(테넌트 스코프)·판정 근거(결정론적 한국어 trace) 첨부, audit_logs detail 영속화(신규 테이블 제로)·방어적 파싱(오염 detail→evidence null)·CopilotPanel 조치별 승인 버튼+증거 팩 펼침+승인 모달 증거 섹션 + 테스트 2건 신규 (183/183). 선행 수정 `c5d11f6`(p6: 생성 카탈로그 import 명시적 확장자) |
+| `1c8df4d` | inferDstPort 시간 성분 포트 오인식 근절 — rawLog ISO/RFC3164 타임스탬프의 분 값이 `:22` 포트(KNOWN_PORTS 오탐)로 캡처되던 기존 버그(v1-detections 테스트의 벽시계 의존 flake, CI 12:32 첫 발현)를 포트 추론 전 타임스탬프 제거+시간 3요소 Lookahead 거부로 수정 + 결정론 단위 테스트 5건 (188/188) |
 
 ## 3. 다음 단계 백로그 (우선순위)
 
