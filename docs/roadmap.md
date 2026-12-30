@@ -1,6 +1,6 @@
 # ThreatGraph SecOps — 완료 매트릭스와 다음 단계 (PM 상태 문서)
 
-> 갱신: 2026-12-30 · 기준: `main` HEAD `d1bcd37` · 검증: lint 0에러 · build 성공 · 테스트 180/180 · CI green · Docker Compose 배포 완료(로컬 127.0.0.1:13100)
+> 갱신: 2026-12-30 · 기준: `main` HEAD `f43ec75` · 검증: lint 0에러 · build 성공 · 테스트 183/183 · CI green · Docker Compose 배포 완료(로컬 127.0.0.1:13100)
 
 ## 0. Phase 1 — 6단계 데이터 흐름 가시화 (2026-12-29 완료)
 
@@ -19,9 +19,9 @@
 
 **Phase 2 진행(2026-12-29):** ① **Copilot LLM 대화형 완료** `bba92d3` — `POST /api/v1/copilot/ask`(루프백 전용 라우팅·근거 인용 가드·실패 시 결정론 폴백·쿼터/브레이커) + 패널 출처 배지 + 테스트 11건; Strata 실모델 인용 가드 통과 실측. ③ **SOAR 실행 웹훅 완료** `f32659e` — 감사 기록 후 `SOAR_WEBHOOK_URL` JSON 통지(fire-and-forget·SSRF 가드) + 테스트 6건. ② **SOAR 실커넥터 어댑터 완료** `b9955e7` — `SOAR_CONNECTOR_URL` 위임(sent/failed 정직 기록), 벤더 반영 로직은 운영자 커넥터가 소유한다(미설정 시 pending 유지). 수집 현황(/ingestion)도 전역 기간(?range=)·서버 파이프라인 상태 반영 완료 `104a7bf`. 아울러 백 backlog #1(P3 실모델 e2e)도 엔진 전환 없이 Strata 모드로 완료 `fe0ada5` (13/13).
 
-**인제스트 파이프라인 + 마스터 지시서 안정화(2026-12-29~30):** ① **에이전트리스 로그 인제스트 파이프라인** `37f6703` — 웹훅(SHA-256(X-API-Key)+rate limit) → Redis/인메모리 큐 → 9종 포맷 파싱(CEF/LEEF/JSON/GELF/syslog/CLF/WELF/KV/CSV) → 룰+LLM 이상도 하이브리드 탐지(0.6/0.4) → XAI 60/40 바 · 수집기 5종 시드. ② **안정화** `dde1175` — Neon 커넥션풀 튜닝, AUTH_SECRET fail-closed(운영 32자 미만 기동 중단), responder 롤+SOAR 게이트(`admin`,`responder`), `GET /api/v1/dashboard/summary`, `POST /api/v1/copilot/analyze`, `scripts/test-9formats.ts`(9종 라이브 검증 PASS). ③ **P0 트리아지 에이전트** `d1bcd37` — 인제스트 배치 후 CRITICAL/WARNING 이벤트 자동 트리아지(읽기 전용, 실행 권한 없음) + `GET /api/v1/triage/alerts` + Copilot 패널 섹션. 상세는 §2·§4 참조.
+**인제스트 파이프라인 + 마스터 지시서 안정화(2026-12-29~30):** ① **에이전트리스 로그 인제스트 파이프라인** `37f6703` — 웹훅(SHA-256(X-API-Key)+rate limit) → Redis/인메모리 큐 → 9종 포맷 파싱(CEF/LEEF/JSON/GELF/syslog/CLF/WELF/KV/CSV) → 룰+LLM 이상도 하이브리드 탐지(0.6/0.4) → XAI 60/40 바 · 수집기 5종 시드. ② **안정화** `dde1175` — Neon 커넥션풀 튜닝, AUTH_SECRET fail-closed(운영 32자 미만 기동 중단), responder 롤+SOAR 게이트(`admin`,`responder`), `GET /api/v1/dashboard/summary`, `POST /api/v1/copilot/analyze`, `scripts/test-9formats.ts`(9종 라이브 검증 PASS). ③ **P0 트리아지 에이전트** `d1bcd37` — 인제스트 배치 후 CRITICAL/WARNING 이벤트 자동 트리아지(읽기 전용, 실행 권한 없음) + `GET /api/v1/triage/alerts` + Copilot 패널 섹션. ④ **보안 에이전트 P1 — 증거 팩 원클릭 승인** `f43ec75` — 트리아지 산출물에 ATT&CK 공식 카탈로그 매핑(버전 핀·미등록 ID 정직 표기·폐기/취소 무효 표시)·유사 이벤트(테넌트 스코프 loadEvents, 동일 소스 IP/기법)·판정 근거(결정론적 한국어 reasoning trace, 원시 로그 미포함)를 첨부하고 audit_logs detail로 영속화(신규 테이블 제로). CopilotPanel 추천 조치별 [승인] 버튼(SOAR 허용목록 가드)·증거 팩 펼침·SoarApprovalModal 증거 섹션. 실행 권한 변경 없음 — 실행은 여전히 soar/execute 승인 게이트(approved:true + admin/responder). 상세는 §2·§4 참조.
 
-**에이전트 로드맵(P0 완료 → P1~P3):** P1 증거 팩 원클릭 승인 → P2 제한적 자율 실행(고신뢰+비파괴 액션 한정, 예산/킬스위치, 백테스트 오탐률 <5% 진입 게이트) → P3 피드백 루프(오탐 라벨 환류·정밀도 대시보드).
+**에이전트 로드맵(P0·P1 완료 → P2~P3):** ~~P1 증거 팩 원클릭 승인~~ `f43ec75` → P2 제한적 자율 실행(고신뢰+비파괴 액션 한정, 예산/킬스위치, 백테스트 오탐률 <5% 진입 게이트) → P3 피드백 루프(오탐 라벨 환류·정밀도 대시보드).
 
 **인프라 도입 보류 결정(타 AI 스펙 대비 편차):** Prisma/Neo4j/React Flow/Recharts는 도입하지 않는다.
 근거: ①`persistStore` 추상화가 이미 DB 시맨틱을 격리하는 seam이므로 ORM 없이도 Neon 스키마 evolves 가능 ②그래프는 `knowledgeBase.ts` 온톨로지 + 결정론적 킬체인으로 충분(Neo4j는 운영 비용 대비 이득 불명) ③차트는 자체 SVG/Canvas 렌더로 요구사항 충족(Recharts는 번들 크기만 증가).
@@ -63,12 +63,13 @@
 | `37f6703` | 에이전트리스 로그 인제스트 파이프라인 — 웹훅(SHA-256 키+rate limit)·큐·9종 파싱·하이브리드 탐지(0.6/0.4)·XAI 60/40·수집기 시드 + 라이브 E2E(9/9 영속화) (171/171) |
 | `dde1175` | 마스터 지시서 안정화 — 커넥션풀 튜닝(max 3)·AUTH_SECRET fail-closed·responder 롤+SOAR 게이트·`dashboard/summary`·`copilot/analyze`·`test-9formats.ts` 라이브 PASS (174/174) |
 | `d1bcd37` | P0 트리아지 에이전트(읽기 전용) — 인제스트 후 CRITICAL/WARNING 자동 트리아지(`agent_triage` 감사 기록, LLM 쿨다운/결정론 폴백/킬스위치)·`GET /api/v1/triage/alerts`·Copilot 패널 섹션 + 테스트 6건 (180/180). 라이브 배선 검증(블랙리스트 IP→WARNING→triage 기록) 완료 |
+| `f43ec75` | 보안 에이전트 P1 — 증거 팩 원클릭 승인 — 트리아지 산출물에 ATT&CK 매핑(공식 카탈로그 버전 핀·미등록 정직 표기)·유사 이벤트(테넌트 스코프)·판정 근거(결정론적 한국어 trace) 첨부, audit_logs detail 영속화(신규 테이블 제로)·방어적 파싱(오염 detail→evidence null)·CopilotPanel 조치별 승인 버튼+증거 팩 펼침+승인 모달 증거 섹션 + 테스트 2건 신규 (183/183). 선행 수정 `c5d11f6`(p6: 생성 카탈로그 import 명시적 확장자) |
 
 ## 3. 다음 단계 백로그 (우선순위)
 
 | 순위 | 항목 | 유형 | 근거·공수 |
 | --- | --- | --- | --- |
-| 1 | **보안 에이전트 P1 — 증거 팩 원클릭 승인** — 트리아지 추천에 ATT&CK 매핑·유사 이벤트·판정 근거(reasoning trace)를 첨부해 관리자/responder가 원클릭 승인 | 기술 | P0(`d1bcd37`) 후속. P2의 전제 |
+| 1 | ~~**보안 에이전트 P1 — 증거 팩 원클릭 승인**~~ **완료** `f43ec75` — 트리아지 추천에 ATT&CK 매핑·유사 이벤트·판정 근거(reasoning trace) 첨부, 추천 조치별 승인 버튼 + 증거 팩 펼침으로 승인 모달 경유 원클릭 승인. 선행 수정 `c5d11f6`(p6 확장자) | — | P0(`d1bcd37`) 후속. P2의 전제 — P2 진입 게이트(백테스트 오탐률 <5% + P1 운영 중 오탐 0건 2주)는 그대로 적용 |
 | 2 | **보안 에이전트 P2 — 제한적 자율 실행** — 고신뢰(combinedScore≥0.8)+비파괴 액션 notify/create_ticket 한정 자동 실행, 테넌트당 예산 한도·킬스위치·dry-run·사후 리뷰 큐 | 기술 | 진입 게이트: 백테스트 오탐률 <5%(`test-9formats.ts` 리플레이 하네스 확장) + P1 운영 중 오탐 0건 2주 |
 | 3 | **보안 에이전트 P3 — 피드백 루프** — BENIGN 오탐 라벨/리포트를 임계값 튜닝에 환류 + 포맷별 정밀도·재현율 대시보드 | 기술 | P2 이후. 실로그 정답셋(잔여 항목)과 연동 |
 | 4 | ~~**P3 워커 실모델 e2e**~~ **완료** `fe0ada5` — 엔진 전환 없이 Strata 실모델(`--engine strata`) 13/13 통과(지연 7.2s, heuristic→worker→계약 대체). LM Studio 코더 경로는 기본값 유지되어 전환 후에도 동일 스크립트로 재검증 가능 | — | `scripts/e2e_verdict_worker.ts` — Strata 모드는 로드 모델 자동 감지 + LM Studio 미로드 가드레일 + thinking-off/60s env 주입 |
