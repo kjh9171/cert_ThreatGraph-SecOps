@@ -46,6 +46,57 @@ export interface LoadAuditOptions {
   actionPrefix?: string;
 }
 
+/**
+ * 자율 응답 예산/쿨다운 스냅샷(P2→P3 영속화) — 테넌트당 1행.
+ * budgetStamps: 예산 슬라이딩 윈도우 내 예약 시각(epoch ms) 배열.
+ * cooldown: [sourceIp, 마지막 실행 시각(epoch ms)] 배열 — 실행 주체는 테넌트 스코프다.
+ */
+export interface AutoRespondStateSnapshot {
+  budgetStamps: number[];
+  cooldown: Array<[string, number]>;
+}
+
+/** 스냅샷 정규화 상한 — 손상/악의 행이 메모리를 갉아먹지 않게한다. */
+const AUTO_RESPOND_STAMPS_MAX = 4_096;
+const AUTO_RESPOND_COOLDOWN_MAX = 4_096;
+/** IPv6 최장 문자열(45자) + 여유 — 그 이상은 유효한 IP로 볼 수 없다. */
+const AUTO_RESPOND_IP_MAX_LEN = 64;
+
+/**
+ * 스토어에서 읽은 원시값을 스냅샷으로 방어적 정규화한다.
+ * DB/파일이 수동으로 편집·구버전·손상되어도 비 finite 숫자/비문자열 항목은
+ * 버린다(스토어는 저장 형식을 신뢰하지 않는다 — 호출부가 다시 한 번 걸러도 된다).
+ */
+export function normalizeAutoRespondSnapshot(raw: unknown): AutoRespondStateSnapshot {
+  const obj = (raw ?? {}) as Record<string, unknown>;
+  const budgetStamps: number[] = [];
+  if (Array.isArray(obj.budgetStamps)) {
+    for (const value of obj.budgetStamps) {
+      if (typeof value === 'number' && Number.isFinite(value) && budgetStamps.length < AUTO_RESPOND_STAMPS_MAX) {
+        budgetStamps.push(value);
+      }
+    }
+  }
+  const cooldown: Array<[string, number]> = [];
+  if (Array.isArray(obj.cooldown)) {
+    for (const entry of obj.cooldown) {
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      const [ip, ms] = entry as [unknown, unknown];
+      if (
+        typeof ip === 'string' &&
+        ip.length > 0 &&
+        ip.length <= AUTO_RESPOND_IP_MAX_LEN &&
+        typeof ms === 'number' &&
+        Number.isFinite(ms) &&
+        cooldown.length < AUTO_RESPOND_COOLDOWN_MAX
+      ) {
+        cooldown.push([ip, ms]);
+      }
+    }
+  }
+  return { budgetStamps, cooldown };
+}
+
 export interface PersistStore {
   readonly kind: 'postgres' | 'file';
   saveEvents(tenantId: string, events: PersistedEvent[]): Promise<void>;
@@ -55,6 +106,12 @@ export interface PersistStore {
   writeAudit(tenantId: string, entry: AuditEntry): Promise<void>;
   /** 감사 로그 조회 — 테넌트 스코프, created_at 내림차순. */
   loadAudit(tenantId: string, options?: LoadAuditOptions): Promise<AuditEntryRow[]>;
+  /** [P3] 자율 응답 예산/쿨다운 스냅샷 조회 — 행이 없으면 null(미사용 테넌트). */
+  loadAutoRespondState(tenantId: string): Promise<AutoRespondStateSnapshot | null>;
+  /** [P3] 자율 응답 예산/쿨다운 스냅샷 저장 — 테넌트당 1행 upsert. */
+  saveAutoRespondState(tenantId: string, snapshot: AutoRespondStateSnapshot): Promise<void>;
+  /** [P3] 테넌트의 예산/쿨다운 스냅샷 삭제(운영 리셋 — 오탐 폭주 후 예산 해제 등). */
+  clearAutoRespondState(tenantId: string): Promise<void>;
   /** 테넌트 보존 정책 조회/설정 */
   getRetention(tenantId: string): Promise<{ rawLogRetentionDays: number; auditRetentionYears: number }>;
   setRetention(
@@ -283,6 +340,41 @@ class PostgresPersistStore implements PersistStore {
     });
   }
 
+  async loadAutoRespondState(tenantId: string): Promise<AutoRespondStateSnapshot | null> {
+    return this.withTenant(tenantId, async (client) => {
+      const result = await client.query(
+        'SELECT budget_stamps, cooldown FROM auto_respond_state WHERE tenant_id = $1',
+        [tenantId]
+      );
+      const row = result.rows[0] as { budget_stamps?: unknown; cooldown?: unknown } | undefined;
+      if (!row) return null;
+      return normalizeAutoRespondSnapshot({
+        budgetStamps: row.budget_stamps,
+        cooldown: row.cooldown,
+      });
+    });
+  }
+
+  async saveAutoRespondState(tenantId: string, snapshot: AutoRespondStateSnapshot): Promise<void> {
+    await this.withTenant(tenantId, (client) =>
+      client.query(
+        `INSERT INTO auto_respond_state (tenant_id, budget_stamps, cooldown, updated_at)
+         VALUES ($1, $2::jsonb, $3::jsonb, now())
+         ON CONFLICT (tenant_id)
+         DO UPDATE SET budget_stamps = EXCLUDED.budget_stamps,
+                       cooldown = EXCLUDED.cooldown,
+                       updated_at = now()`,
+        [tenantId, JSON.stringify(snapshot.budgetStamps), JSON.stringify(snapshot.cooldown)]
+      )
+    );
+  }
+
+  async clearAutoRespondState(tenantId: string): Promise<void> {
+    await this.withTenant(tenantId, (client) =>
+      client.query('DELETE FROM auto_respond_state WHERE tenant_id = $1', [tenantId])
+    );
+  }
+
   async getRetention(tenantId: string): Promise<{ rawLogRetentionDays: number; auditRetentionYears: number }> {
     return this.withTenant(tenantId, async (client) => {
       const result = await client.query(
@@ -344,6 +436,8 @@ interface FileStoreShape {
   labels: Record<string, Record<string, string>>; // tenantId -> {eventId: status}
   audit: Array<AuditEntry & { tenantId: string; at: string }>;
   retention: Record<string, { rawLogRetentionDays: number; auditRetentionYears: number }>;
+  /** [P3] 자율 응답 예산/쿨다운 스냅샷 — tenantId -> 스냅샷(구버전 파일은 키 부재). */
+  autoRespond: Record<string, { budgetStamps: number[]; cooldown: Array<[string, number]> }>;
 }
 
 class FilePersistStore implements PersistStore {
@@ -377,8 +471,10 @@ class FilePersistStore implements PersistStore {
           const raw = await readFile(this.filePath, 'utf-8');
           shape = JSON.parse(raw) as FileStoreShape;
         } catch {
-          shape = { events: {}, labels: {}, audit: [], retention: {} };
+          shape = { events: {}, labels: {}, audit: [], retention: {}, autoRespond: {} };
         }
+        // [P3] 구버전 파일 호환 — autoRespond 키가 없으면 빈 맵으로 보정한다.
+        if (!shape.autoRespond || typeof shape.autoRespond !== 'object') shape.autoRespond = {};
         this.cache = shape;
         return shape;
       })();
@@ -469,6 +565,25 @@ class FilePersistStore implements PersistStore {
       detail: entry.detail ?? {},
       createdAt: entry.at,
     }));
+  }
+
+  async loadAutoRespondState(tenantId: string): Promise<AutoRespondStateSnapshot | null> {
+    const store = await this.load();
+    const entry = store.autoRespond[tenantId];
+    if (!entry) return null;
+    return normalizeAutoRespondSnapshot(entry);
+  }
+
+  async saveAutoRespondState(tenantId: string, snapshot: AutoRespondStateSnapshot): Promise<void> {
+    const store = await this.load();
+    store.autoRespond[tenantId] = normalizeAutoRespondSnapshot(snapshot);
+    await this.persist();
+  }
+
+  async clearAutoRespondState(tenantId: string): Promise<void> {
+    const store = await this.load();
+    delete store.autoRespond[tenantId];
+    await this.persist();
   }
 
   async getRetention(tenantId: string): Promise<{ rawLogRetentionDays: number; auditRetentionYears: number }> {

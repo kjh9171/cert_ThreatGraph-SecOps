@@ -2,10 +2,13 @@
  * [P2 자율 응답 엔진] 회귀 테스트 — 킬스위치/드라이런/복합 트리거/예산/쿨다운/리뷰 큐.
  *
  * 검증 항목:
- * 1. 단위 — 설정 fail-closed('true'만 활성화, 드라이런 기본 on), 복합 트리거 판정
- *    (규칙 적중 ≥1 + combinedScore ≥ 임계), 타깃 IP 검증, 예산/쿨다운 상태기,
- *    비파괴 허용목록(파괴적 액션 영구 배제), 리뷰 행 방어적 파싱, 후보 추출.
- * 2. 통합 — 웹훅 인제스트 → 파이프라인 훅 → 리뷰 큐 왕복:
+ * 1. 단위 — 설정 fail-closed('true'만 활성화, 드라이런 기본 on, 액션 허용목록 검증),
+ *    복합 트리거 판정(규칙 적중 ≥1 + combinedScore ≥ 임계), 타깃 IP 검증,
+ *    예산/쿨다운 상태기, 비파괴 허용목록(파괴적 액션 영구 배제), 리뷰 행 방어적
+ *    파싱, 후보 추출.
+ * 2. [P3] 예산/쿨다운 영속화 — ensureHydrated/schedulePersist 스냅샷 왕복
+ *    (재시작 시뮬레이션에서 예산 스탬프·쿨다운 복구).
+ * 3. 통합 — 웹훅 인제스트 → 파이프라인 훅 → 리뷰 큐 왕복:
  *    - 킬스위치 off(기본): 공격 이벤트가 영속화되어도 자동 응답 기록 0건.
  *    - 킬스위치 on + 드라이런(기본): dry_run 기록(트리거 정보·타깃·실행 주체 검증),
  *      원시 로그가 기록에 유출되지 않음(프롬프트 인젝션 표면 차단 증명).
@@ -13,6 +16,10 @@
  *    - 쿨다운((테넌트, 발신 IP)) 내 중복 스킵.
  *    - 테넌트 격리 — 다른 테넌트 리뷰 큐는 비어 있다.
  *    - 라이브 모드 + Telegram 미설정 → 'failed' 정직 기록(숨기지 않음).
+ *    - [P3] 재시작 시뮬레이션 — 예산/쿨다운 스냅샷이 persistStore에서 복구되어
+ *      재시작 후에도 예산 한도가 강제된다.
+ *    - [P3] create_ticket 커넥터 — 미설정 pending / 스텁 200 sent / 스텁 500 failed,
+ *      커넥터 페이로드에 원시 로그 미포함.
  *    - 미인증 리뷰 큐 조회 → 401.
  *
  * 모든 요청은 로컬 임시 포트(127.0.0.1)의 프로세스 내 Express 앱으로만 보낸다.
@@ -21,7 +28,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Express } from 'express';
 import { createApiApp } from '../server/app.ts';
@@ -35,6 +42,7 @@ import {
   AUTO_RESPOND_ACTOR,
   AUTO_RESPOND_ALLOWED_ACTIONS,
   AUTO_RESPOND_AUDIT_ACTION,
+  autoRespondState,
   AutoRespondState,
   evaluateAutoTrigger,
   parseAutoResponseRow,
@@ -44,7 +52,7 @@ import {
   type AutoRespondConfig,
   type AutoRespondRecord,
 } from '../server/services/autoRespond.ts';
-import type { AuditEntryRow } from '../server/db/persistStore.ts';
+import { getPersistStore, normalizeAutoRespondSnapshot, type AuditEntryRow } from '../server/db/persistStore.ts';
 import type { SoarAction } from '../src/types/security.ts';
 import { signInDev, authHeaders, useTempDataDir } from './testAuth.ts';
 
@@ -55,6 +63,7 @@ delete process.env.REDIS_URL; // 인메모리 큐 강제
 delete process.env.TELEGRAM_BOT_TOKEN; // 라이브 전송 불가 상태 고정(failed 정직 기록 검증용)
 delete process.env.TELEGRAM_CHAT_ID;
 delete process.env.SOAR_WEBHOOK_URL; // 외부 웹훅 통지 비활성
+delete process.env.SOAR_CONNECTOR_URL; // SOAR 커넥터 미배선 상태 고정(create_ticket pending 검증용)
 process.env.LLM_ANOMALY_ENABLED = 'false'; // LLM 리뷰 게이트 비활성 — 결정론적 탐지만 검증
 process.env.API_RATE_LIMIT_MAX = '100000'; // 비동기 폴링이 IP rate limiter에 저촉되지 않게 상한 확보
 process.env.INGEST_BATCH_MAX = '50';
@@ -62,6 +71,7 @@ delete process.env.INGEST_RATE_LIMIT_PER_MIN; // 기본값(600/min) 사용
 for (const key of [
   'AGENT_AUTO_RESPOND_ENABLED',
   'AGENT_AUTO_DRY_RUN',
+  'AGENT_AUTO_ACTION',
   'AGENT_AUTO_SCORE_THRESHOLD',
   'AGENT_AUTO_BUDGET_MAX',
   'AGENT_AUTO_BUDGET_WINDOW_MIN',
@@ -121,6 +131,7 @@ async function waitFor<T>(
 const BASE_CFG: AutoRespondConfig = {
   enabled: true,
   dryRun: true,
+  action: 'notify_telegram',
   scoreThreshold: 0.5,
   budgetMax: 10,
   budgetWindowMs: 60_000,
@@ -165,6 +176,15 @@ test('readAutoRespondConfig — 기본값과 fail-closed 시맨틱', () => {
       readAutoRespondConfig({ AGENT_AUTO_DRY_RUN: value }).dryRun,
       true,
       `AGENT_AUTO_DRY_RUN='${value}' → on`
+    );
+  }
+  // [P3] 액션: 허용목록 내 값만 수용 — 그 외(파괴적 액션 포함)는 기본값 폴백
+  assert.equal(readAutoRespondConfig({ AGENT_AUTO_ACTION: 'create_ticket' }).action, 'create_ticket');
+  for (const value of ['block_ip', 'isolate_subnet', 'revoke_credentials', 'notify_email', '', 'CREATE_TICKET']) {
+    assert.equal(
+      readAutoRespondConfig({ AGENT_AUTO_ACTION: value }).action,
+      'notify_telegram',
+      `AGENT_AUTO_ACTION='${value}' → 허용목록 밖 기본값 폴백`
     );
   }
   // 숫자 오입력/범위 밖 → 기본값 폴백
@@ -242,6 +262,86 @@ test('AutoRespondState — 테넌트 예산 한도·윈도우 만료·쿨다운�
   // reset → 완전 초기화
   bd.reset();
   assert.deepEqual(bd.tryAcquire('t1', '5.5.5.5', 0, cap2), { ok: true });
+});
+
+test('[P3] AutoRespondState — 예산/쿨다운 스냅샷 영속화 왕복(재시작 시뮬레이션)', async () => {
+  // file 스토어(DEV_DATA_DIR) 기준 — DATABASE_URL은 파일 상단에서 삭제됨.
+  const cfg: AutoRespondConfig = { ...BASE_CFG, budgetMax: 3, budgetWindowMs: 60_000, cooldownMs: 60_000 };
+
+  // 1) 예약 2건 후 스냅샷 저장
+  const first = new AutoRespondState();
+  await first.ensureHydrated('persist-unit');
+  assert.deepEqual(first.tryAcquire('persist-unit', '7.7.7.7', 1_000, cfg), { ok: true });
+  assert.deepEqual(first.tryAcquire('persist-unit', '8.8.8.8', 2_000, cfg), { ok: true });
+  await first.schedulePersist('persist-unit', cfg, 2_000);
+
+  // 2) 스토어에 스냅샷이 기록되었는지 직접 확인(AutoRespondState 우회)
+  const snapshot = await getPersistStore().loadAutoRespondState('persist-unit');
+  assert.ok(snapshot, '스냅샷이 persistStore에 존재');
+  assert.deepEqual(snapshot?.budgetStamps, [1_000, 2_000]);
+  assert.deepEqual(snapshot?.cooldown, [['7.7.7.7', 1_000], ['8.8.8.8', 2_000]]);
+
+  // 3) 재시작 시뮬레이션 — 새 인스턴스 + 수화 → 예산 스탬프·쿨다운 복구
+  const restarted = new AutoRespondState();
+  await restarted.ensureHydrated('persist-unit');
+  assert.deepEqual(
+    restarted.tryAcquire('persist-unit', '7.7.7.7', 3_000, cfg),
+    { ok: false, reason: 'cooldown' },
+    '재시작 후에도 쿨다운이 강제된다'
+  );
+  assert.deepEqual(restarted.tryAcquire('persist-unit', '9.9.9.9', 3_000, cfg), { ok: true }, '남은 예산 1회 사용');
+  assert.deepEqual(
+    restarted.tryAcquire('persist-unit', '10.0.0.1', 4_000, cfg),
+    { ok: false, reason: 'budget_exhausted' },
+    '복구된 스탬프가 예산 한도를 강제한다'
+  );
+
+  // 4) 만료 항목 프리닝 — 윈도우 밖 스탬프/쿨다운은 스냅샷에서 제거된다
+  //    (100_000ms 시점: 스탬프 1_000/2_000/3_000, 쿨다운 7.7.7.7@1_000·8.8.8.8@2_000·9.9.9.9@3_000 전부 만료)
+  await restarted.schedulePersist('persist-unit', cfg, 100_000);
+  const pruned = await getPersistStore().loadAutoRespondState('persist-unit');
+  assert.deepEqual(pruned?.budgetStamps, [], '윈도우 만료 스탬프는 저장에서 제거');
+  assert.deepEqual(pruned?.cooldown, [], '쿨다운 만료 항목은 저장에서 제거');
+
+  // 5) 운영 리셋 — clear 시 스냅샷이 사라지고 수화 후 예산/쿨다운이 전부 풀린다
+  await getPersistStore().clearAutoRespondState('persist-unit');
+  assert.equal(await getPersistStore().loadAutoRespondState('persist-unit'), null);
+  const afterClear = new AutoRespondState();
+  await afterClear.ensureHydrated('persist-unit');
+  assert.deepEqual(afterClear.tryAcquire('persist-unit', '11.0.0.1', 4_000, cfg), { ok: true });
+
+  first.reset();
+  restarted.reset();
+  afterClear.reset();
+});
+
+test('[P3] normalizeAutoRespondSnapshot — 손상 행 방어적 정규화', () => {
+  // 구버전/수동 편집/손상 데이터가 메모리를 갉아먹지 않는다
+  assert.deepEqual(normalizeAutoRespondSnapshot(undefined), { budgetStamps: [], cooldown: [] });
+  assert.deepEqual(normalizeAutoRespondSnapshot(null), { budgetStamps: [], cooldown: [] });
+  assert.deepEqual(normalizeAutoRespondSnapshot({ budgetStamps: 'not-an-array', cooldown: 42 }), {
+    budgetStamps: [],
+    cooldown: [],
+  });
+  assert.deepEqual(
+    normalizeAutoRespondSnapshot({
+      budgetStamps: [1, 'x', NaN, Infinity, 2, null],
+      cooldown: [
+        ['1.2.3.4', 100],
+        ['999.999.999.999', 200], // 형식 무관 — 길이 상한 내라 통과(의미 검증은 엔진 레벨)
+        ['', 300], // 빈 IP는 버린다
+        ['5.6.7.8'], // ms 결손
+        { ip: '1.1.1.1' }, // 배열 아님
+        ['1.1.1.1', '100'], // ms 비숫자
+      ],
+    }),
+    { budgetStamps: [1, 2], cooldown: [['1.2.3.4', 100], ['999.999.999.999', 200]] }
+  );
+  // 상한 가드 — 비정상히 큰 배열은 상한에서 잘린다
+  const huge = normalizeAutoRespondSnapshot({
+    budgetStamps: Array.from({ length: 10_000 }, (_, i) => i),
+  });
+  assert.equal(huge.budgetStamps.length, 4_096);
 });
 
 test('AUTO_RESPOND_ALLOWED_ACTIONS — 비파괴 액션 한정, 파괴적 액션 영구 배제', () => {
@@ -376,6 +476,17 @@ test('통합 — 킬스위치/드라이런/예산/쿨다운/테넌트 격리/라
     assert.equal(res.status, 202, `웹훅 수락: ${raws.length}건`);
   };
 
+  /**
+   * [P3] 테스트 격리 — 저장 체인이 drain된 뒤 메모리와 persistStore 스냅샷을
+   * 모두 비운다(클린 설치 시뮬레이션). 블록 간 예산/쿨다운 유출을 차단한다.
+   * 재시작 시뮬레이션(블록 7 ②)은 의도적으로 메모리만 리셋한다.
+   */
+  const resetAutoFully = async (): Promise<void> => {
+    await autoRespondState.idle();
+    resetAutoRespondStateForTests();
+    await getPersistStore().clearAutoRespondState(TENANT);
+  };
+
   try {
     // =========================================================================
     // 블록 1 — 킬스위치 off(기본): 공격이 영속화되어도 자동 응답 기록은 0건
@@ -399,7 +510,7 @@ test('통합 — 킬스위치/드라이런/예산/쿨다운/테넌트 격리/라
     {
       process.env.AGENT_AUTO_RESPOND_ENABLED = 'true';
       delete process.env.AGENT_AUTO_DRY_RUN; // 기본 on
-      resetAutoRespondStateForTests();
+      await resetAutoFully();
 
       await sendBatch([attackLog('198.51.100.74'), attackLog('198.51.100.75')]);
       const wanted = new Set(['198.51.100.74', '198.51.100.75']);
@@ -437,7 +548,7 @@ test('통합 — 킬스위치/드라이런/예산/쿨다운/테넌트 격리/라
     // =========================================================================
     {
       process.env.AGENT_AUTO_BUDGET_MAX = '1';
-      resetAutoRespondStateForTests();
+      await resetAutoFully();
       const before = (await loadAuto()).length;
 
       await sendBatch([attackLog('198.51.100.80'), attackLog('198.51.100.81')]);
@@ -464,7 +575,7 @@ test('통합 — 킬스위치/드라이런/예산/쿨다운/테넌트 격리/라
     {
       process.env.AGENT_AUTO_BUDGET_MAX = '10';
       process.env.AGENT_AUTO_COOLDOWN_MIN = '60';
-      resetAutoRespondStateForTests();
+      await resetAutoFully();
 
       await sendBatch([
         attackLog('198.51.100.90', 'user-a'),
@@ -501,7 +612,7 @@ test('통합 — 킬스위치/드라이런/예산/쿨다운/테넌트 격리/라
       process.env.AGENT_AUTO_DRY_RUN = 'false';
       process.env.AGENT_AUTO_BUDGET_MAX = '5';
       delete process.env.AGENT_AUTO_COOLDOWN_MIN; // 기본 5분
-      resetAutoRespondStateForTests();
+      await resetAutoFully();
 
       await sendBatch([attackLog('198.51.100.99')]);
       const autos = await waitFor(
@@ -518,6 +629,157 @@ test('통합 — 킬스위치/드라이런/예산/쿨다운/테넌트 격리/라
       assert.equal(record.trigger.mode, 'composite');
 
       // 정리 — 테스트 프로세스 환경 원복
+      delete process.env.AGENT_AUTO_DRY_RUN;
+      delete process.env.AGENT_AUTO_BUDGET_MAX;
+      delete process.env.AGENT_AUTO_RESPOND_ENABLED;
+    }
+
+    // =========================================================================
+    // 블록 7 — [P3] 재시작 시뮬레이션: 예산/쿨다운 스냅샷이 persistStore에서 복구된다
+    // =========================================================================
+    {
+      process.env.AGENT_AUTO_RESPOND_ENABLED = 'true';
+      process.env.AGENT_AUTO_DRY_RUN = 'true'; // 드라이런 — 기록만, 실제 전송 없음
+      process.env.AGENT_AUTO_BUDGET_MAX = '1';
+      delete process.env.AGENT_AUTO_COOLDOWN_MIN;
+      delete process.env.AGENT_AUTO_ACTION;
+      await resetAutoFully();
+
+      // ① 첫 후보 실행 → 예산 스탬프 소진 + 스냅샷 영속화(fire-and-forget 완료 대기)
+      await sendBatch([attackLog('203.0.113.10')]);
+      await waitFor(
+        loadAuto,
+        (list) => list.some((r) => r.target === '203.0.113.10'),
+        20_000
+      );
+      const snapshot = await waitFor(
+        () => getPersistStore().loadAutoRespondState(TENANT),
+        (s) => s !== null && s.budgetStamps.length >= 1,
+        10_000
+      );
+      assert.ok(snapshot !== null, '스냅샷이 persistStore에 존재');
+      assert.ok(snapshot.budgetStamps.length >= 1, '예산 스탬프 스냅샷이 영속화됨');
+
+      // ② 재시작 시뮬레이션 — 메모리 상태만 클리어(persistStore는 동일 프로세스 파일 유지)
+      resetAutoRespondStateForTests();
+
+      // ③ 다른 IP의 두 번째 후보 — 수화 후 복구된 예산이 한도를 강제 → 스킵
+      await sendBatch([attackLog('203.0.113.11')]);
+      // 이벤트 영속화(훅 처리 완료의 프록시)를 확인한 뒤 관측 여유를 둔다.
+      // 누적 카운트: 블록 1~6에서 8건 + ①(.10) 1건 = 9 → ③(.11) 포함 10건.
+      await waitFor(loadEvents, (list) => list.length >= 10, 20_000);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      assert.equal(
+        (await loadAuto()).filter((r) => r.target === '203.0.113.11').length,
+        0,
+        '재시작 후에도 예산 스탬프가 복구되어 한도 초과분을 스킵한다'
+      );
+
+      delete process.env.AGENT_AUTO_BUDGET_MAX;
+      delete process.env.AGENT_AUTO_DRY_RUN;
+      delete process.env.AGENT_AUTO_RESPOND_ENABLED;
+    }
+
+    // =========================================================================
+    // 블록 8 — [P3] create_ticket 커넥터: 미설정 pending / 스텁 200 sent / 스텁 500 failed
+    // =========================================================================
+    {
+      process.env.AGENT_AUTO_RESPOND_ENABLED = 'true';
+      process.env.AGENT_AUTO_DRY_RUN = 'false'; // 라이브 — 커넥터를 실제로 호출한다
+      process.env.AGENT_AUTO_ACTION = 'create_ticket';
+      process.env.AGENT_AUTO_BUDGET_MAX = '10';
+      delete process.env.AGENT_AUTO_COOLDOWN_MIN;
+      await resetAutoFully();
+
+      // 8a. 커넥터 미설정 → pending(미배선 정직 표기 — 성공인 척하지 않는다)
+      delete process.env.SOAR_CONNECTOR_URL;
+      await sendBatch([attackLog('203.0.113.20')]);
+      const autosA = await waitFor(
+        loadAuto,
+        (list) => list.some((r) => r.target === '203.0.113.20'),
+        20_000
+      );
+      const recA = autosA.find((r) => r.target === '203.0.113.20');
+      assert.ok(recA, '대상 IP 기록 존재');
+      assert.equal(recA?.action, 'create_ticket', '정책 액션이 적용됨');
+      assert.equal(recA?.status, 'pending', '커넥터 미설정 — 반영 전 정직 표기');
+      assert.equal(recA?.connectorStatus, 'pending');
+      assert.equal(recA?.dryRun, false);
+
+      // 스텁 커넥터 — SOAR_CONNECTOR_URL을 루프백 http 스텁으로 향하게 한다(검증기는 루프백 http 허용).
+      let stubStatus = 200;
+      const stubRequests: Array<{ url: string; body: unknown }> = [];
+      const stub: Server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let body: unknown = null;
+          try {
+            body = JSON.parse(raw);
+          } catch {
+            body = raw;
+          }
+          stubRequests.push({ url: req.url ?? '', body });
+          res.writeHead(stubStatus, { 'content-type': 'application/json' });
+          res.end(stubStatus < 400 ? '{"ok":true}' : '{"error":"stub failure"}');
+        });
+      });
+      stub.listen(0, '127.0.0.1');
+      await new Promise<void>((resolve) => stub.once('listening', resolve));
+      const stubPort = (stub.address() as AddressInfo).port;
+
+      try {
+        // 8b. 스텁 200 → sent(페이로드: 자동 실행 주체, 원시 로그 미포함)
+        process.env.SOAR_CONNECTOR_URL = `http://127.0.0.1:${stubPort}/soar/ticket`;
+        await sendBatch([attackLog('203.0.113.21')]);
+        const autosB = await waitFor(
+          loadAuto,
+          (list) => list.some((r) => r.target === '203.0.113.21'),
+          20_000
+        );
+        const recB = autosB.find((r) => r.target === '203.0.113.21');
+        assert.ok(recB, '대상 IP 기록 존재');
+        assert.equal(recB?.status, 'sent', '커넥터 2xx — 반영됨');
+        assert.equal(recB?.connectorStatus, 'sent');
+        assert.equal(stubRequests.length, 1, '스텁은 정확히 1회 호출');
+        const payload = stubRequests[0]?.body as Record<string, unknown> | null;
+        assert.ok(payload && typeof payload === 'object');
+        assert.equal(payload?.event, 'soar.action.request');
+        assert.equal(payload?.action, 'create_ticket');
+        assert.equal(payload?.target, '203.0.113.21');
+        assert.equal(payload?.approvedBy, AUTO_RESPOND_ACTOR, '자동 실행 주체 — 사람 승인 기록과 구분');
+        assert.equal(payload?.tenantId, TENANT);
+        assert.match(String(payload?.executionId ?? ''), /^auto-/);
+        assert.ok(
+          !JSON.stringify(payload).includes('UNION SELECT'),
+          '커넥터 페이로드에 원시 로그가 없어야 한다(인젝션 표면 차단)'
+        );
+
+        // 8c. 스텁 500 → failed(실패를 숨기지 않는 정직 기록)
+        stubStatus = 500;
+        await sendBatch([attackLog('203.0.113.22')]);
+        const autosC = await waitFor(
+          loadAuto,
+          (list) => list.some((r) => r.target === '203.0.113.22'),
+          20_000
+        );
+        const recC = autosC.find((r) => r.target === '203.0.113.22');
+        assert.ok(recC, '대상 IP 기록 존재');
+        assert.equal(recC?.status, 'failed', '커넥터 5xx — 실패 정직 기록');
+        assert.equal(recC?.connectorStatus, 'failed');
+        assert.ok(recC?.error?.includes('HTTP 500'), '실패 사유에 HTTP 상태 명시');
+      } finally {
+        delete process.env.SOAR_CONNECTOR_URL;
+        // undici 커넥션 풀의 keep-alive 연결이 close를 막지 않도록 강제 종료한다.
+        stub.closeAllConnections();
+        await new Promise<void>((resolve, reject) =>
+          stub.close((err) => (err ? reject(err) : resolve()))
+        );
+      }
+
+      // 정리 — 테스트 프로세스 환경 원복
+      delete process.env.AGENT_AUTO_ACTION;
       delete process.env.AGENT_AUTO_DRY_RUN;
       delete process.env.AGENT_AUTO_BUDGET_MAX;
       delete process.env.AGENT_AUTO_RESPOND_ENABLED;

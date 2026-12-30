@@ -113,6 +113,15 @@ SELECT create_hypertable(
 );
 CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_logs (tenant_id, created_at);
 
+-- ── 자율 응답 예산/쿨다운 상태(P2 스캐폴딩 → P3 영속화) ──────────────────────
+-- schema.sql과 동일 — 테넌트당 1행 hot state이므로 하이퍼테이블 대상이 아니다.
+CREATE TABLE IF NOT EXISTS auto_respond_state (
+  tenant_id      TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  budget_stamps  JSONB NOT NULL DEFAULT '[]'::jsonb,
+  cooldown       JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- [보류] 컬럼스토어 압축 — RLS 테이블에는 적용 불가(위 실측 결론 참조).
 -- upstream #6827 해소 후 재검토할 때의 참고안(현재는 문서화용 주석):
 -- ALTER TABLE audit_logs SET (
@@ -136,6 +145,7 @@ ALTER TABLE events       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE detections   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE labels       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auto_respond_state ENABLE ROW LEVEL SECURITY;
 
 -- 소유자조차 RLS를 우회하지 않도록 FORCE를 적용한다.
 ALTER TABLE tenants      FORCE ROW LEVEL SECURITY;
@@ -143,6 +153,7 @@ ALTER TABLE events       FORCE ROW LEVEL SECURITY;
 ALTER TABLE detections   FORCE ROW LEVEL SECURITY;
 ALTER TABLE labels       FORCE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs   FORCE ROW LEVEL SECURITY;
+ALTER TABLE auto_respond_state FORCE ROW LEVEL SECURITY;
 
 -- tenants: 자기 테넌트 행만 조회/수정
 DROP POLICY IF EXISTS tenant_isolation ON tenants;
@@ -168,5 +179,10 @@ CREATE POLICY tenant_isolation ON labels
 
 DROP POLICY IF EXISTS tenant_isolation ON audit_logs;
 CREATE POLICY tenant_isolation ON audit_logs
+  USING (tenant_id = current_setting('app.tenant_id', true))
+  WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON auto_respond_state;
+CREATE POLICY tenant_isolation ON auto_respond_state
   USING (tenant_id = current_setting('app.tenant_id', true))
   WITH CHECK (tenant_id = current_setting('app.tenant_id', true));

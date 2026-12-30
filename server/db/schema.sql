@@ -75,6 +75,18 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_logs (tenant_id, created_at);
 
+-- ── 자율 응답 예산/쿨다운 상태(P2 스캐폴딩 → P3 영속화) ──────────────────────
+-- 테넌트당 1행의 hot state다. budget_stamps는 예산 슬라이딩 윈도우 내 예약
+-- 시각(epoch ms) 배열, cooldown은 [sourceIp, 마지막 실행 시각(epoch ms)] 배열.
+-- 실행 이력(audit_logs, action='agent_auto_respond')과 분리된 운영 상태이며,
+-- 재시작 후에도 예산/쿨다운이 복구되도록 persistStore가 읽고 쓴다.
+CREATE TABLE IF NOT EXISTS auto_respond_state (
+  tenant_id      TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  budget_stamps  JSONB NOT NULL DEFAULT '[]'::jsonb,
+  cooldown       JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ============================================================================
 -- 행 수준 보안(RLS): 모든 앱 테이블은 current_setting('app.tenant_id')와
 -- 같은 테넌트의 행만 읽고 쓸 수 있다. 앱 연결은 반드시 withTenant()를 통해
@@ -85,6 +97,7 @@ ALTER TABLE events       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE detections   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE labels       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auto_respond_state ENABLE ROW LEVEL SECURITY;
 
 -- 소유자조차 RLS를 우회하지 않도록 FORCE를 적용한다.
 ALTER TABLE tenants      FORCE ROW LEVEL SECURITY;
@@ -92,6 +105,7 @@ ALTER TABLE events       FORCE ROW LEVEL SECURITY;
 ALTER TABLE detections   FORCE ROW LEVEL SECURITY;
 ALTER TABLE labels       FORCE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs   FORCE ROW LEVEL SECURITY;
+ALTER TABLE auto_respond_state FORCE ROW LEVEL SECURITY;
 
 -- tenants: 자기 테넌트 행만 조회/수정
 DROP POLICY IF EXISTS tenant_isolation ON tenants;
@@ -117,5 +131,10 @@ CREATE POLICY tenant_isolation ON labels
 
 DROP POLICY IF EXISTS tenant_isolation ON audit_logs;
 CREATE POLICY tenant_isolation ON audit_logs
+  USING (tenant_id = current_setting('app.tenant_id', true))
+  WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON auto_respond_state;
+CREATE POLICY tenant_isolation ON auto_respond_state
   USING (tenant_id = current_setting('app.tenant_id', true))
   WITH CHECK (tenant_id = current_setting('app.tenant_id', true));

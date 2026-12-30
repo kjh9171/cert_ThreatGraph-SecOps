@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   try {
     const sql = await readFile(join(__dirname, 'rollback.sql'), 'utf-8');
     await pool.query(sql);
-    console.log('[rollback] 애플리케이션 테이블 드롭 완료 (audit_logs/labels/detections/events)');
+    console.log('[rollback] 애플리케이션 테이블 드롭 완료 (audit_logs/labels/detections/events/auto_respond_state)');
     console.log('[rollback] tenants 및 Better Auth 코어 테이블은 보존되었습니다.');
   } finally {
     await pool.end();

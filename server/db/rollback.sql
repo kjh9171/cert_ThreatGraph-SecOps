@@ -10,6 +10,7 @@ DROP TABLE IF EXISTS audit_logs;
 DROP TABLE IF EXISTS labels;
 DROP TABLE IF EXISTS detections;
 DROP TABLE IF EXISTS events;
+DROP TABLE IF EXISTS auto_respond_state;
 
 -- RLS 정책과 FORCE 상태는 테이블 드롭으로 함께 제거된다.
 -- tenants 보존: 재마이그레이션 시 ON CONFLICT DO NOTHING으로 재사용된다.
