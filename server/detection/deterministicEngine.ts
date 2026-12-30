@@ -66,13 +66,18 @@ interface PayloadRule {
 /**
  * 페이로드 규칙(Sigma 스타일) — 원문+메시지에 대해 평가한다.
  * 오탐 방지를 위해 넓은 패턴(`--`, `on\w+=`, 단어 단위 `id` 등)은 의도적으로 배제했다.
+ *
+ * [P2 백테스트 수정 2026-12-30] 스택 쿼리 절은 따옴표 앵커(`['"]\s*;`)로 강제한다 —
+ * 따옴표 없는 `; DELETE`가 정상 트랜잭션 감사 로그(`BEGIN; DELETE FROM t; COMMIT;`)에
+ * 오탐하던 버그(P2 진입 게이트 백테스트 ben-dbx-07, combined 0.54)를 근절한다.
+ * 따옴표 escape 스택 인젝션(`'; DROP TABLE`)은 계속 적중한다.
  */
 const PAYLOAD_RULES: readonly PayloadRule[] = [
   {
     ruleId: 'TG-SQLI-001',
     ruleNameKo: 'SQL 인젝션 시도',
     pattern:
-      /(\bunion\b\s+(?:all\s+)?\bselect\b)|(?:\bselect\b[\s\S]{0,120}\bfrom\b\s+information_schema\.)|(?:\bor\b\s+1\s*=\s*1\b)|(?:\bor\b\s+['"][^'"]*['"]\s*=\s*['"]\w)|(?:\band\b\s+\d+\s*=\s*\d+\b)|(?:;\s*(?:drop|delete|update|insert|truncate|alter)\b\s)|(?:\b(?:sleep|benchmark|pg_sleep)\s*\(\s*\d)|(?:waitfor\s+delay)|(?:xp_cmdshell)/i,
+      /(\bunion\b\s+(?:all\s+)?\bselect\b)|(?:\bselect\b[\s\S]{0,120}\bfrom\b\s+information_schema\.)|(?:\bor\b\s+1\s*=\s*1\b)|(?:\bor\b\s+['"][^'"]*['"]\s*=\s*['"]\w)|(?:\band\b\s+\d+\s*=\s*\d+\b)|(?:['"]\s*;\s*(?:drop|delete|update|insert|truncate|alter)\b\s)|(?:\b(?:sleep|benchmark|pg_sleep)\s*\(\s*\d)|(?:waitfor\s+delay)|(?:xp_cmdshell)/i,
     attackId: 'T1190',
     tacticId: 'TA0001',
     capecId: 'CAPEC-66',
