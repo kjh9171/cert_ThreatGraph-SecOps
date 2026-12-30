@@ -46,6 +46,33 @@ export function isKnownRole(value: unknown): value is UserRole {
   return value === 'admin' || value === 'analyst' || value === 'viewer' || value === 'responder';
 }
 
+/** Better Auth rate limit 규칙 형태(window: 초, max: 요청 수)와 호환된다. */
+type AuthRateLimitRule = { window: number; max: number };
+
+/** 로컬 직접 접근(공유 버킷)용 완화 한도 — 브루트포스 방어는 어느 수준은 유지한다. */
+const LOCAL_AUTH_RELAXED_LIMIT: AuthRateLimitRule = { window: 60, max: 10 };
+
+/**
+ * [인증 안정성 수정] X-Forwarded-For 부재 시에만 인증 rate limit을 완화한다.
+ *
+ * Better Auth 내장 rate limit은 클라이언트 IP를 해석하지 못하면(sign-in 기본
+ * 3req/10s) "경로당 단일 공유 버킷"으로 폴백한다. 로컬 직접 접근(localhost:
+ * 13100)에는 XFF가 없어 항상 공유 버킷이 되므로, 로컬 클라이언트(브라우저·
+ * 스크립트)가 동시에 로그인할 때 충돌 429가 발생한다.
+ * - 터널 경유(soc.certlab.work) 트래픽: XFF 존재 → IP별 엄격 기본값(3req/10s) 유지.
+ * - 로컬 직접 접근: XFF 부재 → 10req/60s로 완화(공유 버킷 충돌 해소).
+ */
+function relaxAuthLimitWhenNoForwardedIp(
+  request: Request,
+  currentRule: AuthRateLimitRule
+): AuthRateLimitRule {
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded !== null && forwarded.trim().length > 0) {
+    return currentRule; // 프록시/터널 트래픽 — IP별 엄격 기본값 유지
+  }
+  return LOCAL_AUTH_RELAXED_LIMIT; // 로컬 직접 접근 — 공유 버킷 완화
+}
+
 /**
  * better-auth 모드 인스턴스. DATABASE_URL이 없으면 null(local-dev 모드).
  * pg Pool은 Neon의 pooling 연결 문자열(-pooler)과 표준 와이어 프로토콜로 통신한다.
@@ -117,6 +144,17 @@ export function getBetterAuth(): BetterAuthInstance | null {
                 }
               },
             },
+          },
+        },
+        // [인증 안정성] 로컬 직접 접근(XFF 부재) 시에만 sign-in/sign-up等的
+        // 공유 버킷(기본 3req/10s)을 10req/60s로 완화 — 터널 경유 트래픽은
+        // XFF가 있어 IP별 엄격 기본값이 그대로 유지된다(relaxAuthLimitWhenNoForwardedIp).
+        rateLimit: {
+          customRules: {
+            '/sign-in/*': relaxAuthLimitWhenNoForwardedIp,
+            '/sign-up/*': relaxAuthLimitWhenNoForwardedIp,
+            '/change-password': relaxAuthLimitWhenNoForwardedIp,
+            '/change-email': relaxAuthLimitWhenNoForwardedIp,
           },
         },
       };
