@@ -12,6 +12,20 @@ import { ASSET_CRITICALITY_MAX, ASSET_CRITICALITY_MIN } from './validation.ts';
 
 const KNOWN_PORTS = new Set([22, 53, 80, 389, 443, 445, 3000, 5432, 6443, 8080, 8443, 10250]);
 
+/**
+ * [Flake 수정·강화] ISO-8601 타임스탬프 패턴(소수초·타임존 포함) — 포트 추론 전에 rawLog에서
+ * 제거한다. 기존 `:(\d{2,5})\b`는 `T12:22:35`의 분 값을 `:22` 포트(KNOWN_PORTS 오탐)로
+ * 캡처해 v1-detections 계약 테스트가 벽시계 시각(:03/:32)에 따라 실패했다(2026-12-30 CI).
+ */
+const ISO_TIMESTAMP_RE = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/gi;
+
+/**
+ * host:port 패턴 — 캡처 값이 `:`+숫자로 이어지면(HH:MM:SS 시간 3요소, RFC3164
+ * 'Dec 30 12:22:35' 등) 숫자 6자리 이상이면 포트로 보지 않는다. 시간이 포트 오인식
+ * 되는 경로를 구조적으로 차단한다(진짜 `10.0.0.5:443` 패턴은 공백/줄끝에서 계속 매칭).
+ */
+const HOST_PORT_RE = /:(\d{2,5})(?!\d|:\d)\b/;
+
 const FALLBACK_ASSET: AssetConfig = {
   assetId: 'asset-unknown',
   name: '미등록 자산',
@@ -51,7 +65,9 @@ export function attackTypeOf(event: AnalyzedEvent): string {
 }
 
 export function inferDstPort(event: AnalyzedEvent, asset: AssetConfig): number {
-  const explicit = event.rawLog.match(/:(\d{2,5})\b/);
+  // ISO 타임스탬프를 먼저 제거한 뒤 포트 추론 — 시간 성분이 포트에 오인식되는 것을 차단한다.
+  const logForPort = event.rawLog.replace(ISO_TIMESTAMP_RE, ' ');
+  const explicit = logForPort.match(HOST_PORT_RE);
   if (explicit) {
     const port = Number(explicit[1]);
     if (KNOWN_PORTS.has(port)) return port;
