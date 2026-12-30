@@ -151,7 +151,12 @@ function buildReasoningKo(hybrid: HybridDetectionResult): string {
   return `위협 등급 ${hybrid.level}(${hybrid.score}점). ${parts.join(' / ')}`;
 }
 
-async function buildPayload(
+/**
+ * 정규화 이벤트 → 하이브리드 탐지 Payload 조립 — 인제스트 컨슈머와 오프라인
+ * 백테스트 하네스(scripts/backtest_p2_gate.ts)가 동일 체계를 쓰도록 export한다.
+ * I/O 없음(순수 계산) — 영속화는 호출자(handleIngestBatch)가 담당한다.
+ */
+export async function buildPayload(
   event: NormalizedSecurityEvent,
   tenantId: string,
   refMs: number

@@ -19,6 +19,7 @@
     "check:attack": "tsx scripts/check-attack-ids.ts",
     "e2e:verdict": "tsx scripts/e2e_verdict_worker.ts",
     "eval": "tsx scripts/eval_ground_truth.ts",
+    "backtest:p2": "tsx scripts/backtest_p2_gate.ts",
     "gt:generate": "tsx scripts/generate_ground_truth.ts"
   },
   "dependencies": {
