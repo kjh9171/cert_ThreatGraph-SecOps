@@ -55,6 +55,12 @@ import { generateCopilotAnswer, validateCopilotAskBody } from './services/copilo
 import { buildSoarWebhookPayload, notifySoarExecution } from './services/soarWebhook.ts';
 // [Phase 2] SOAR 실커넥터 어댑터 — 운영자 인프라 엔드포인트 위임(잔여 ②).
 import { executeSoarConnector } from './services/soarConnector.ts';
+// [P2 자율 응답 엔진] 사후 리뷰 큐 — 자동 응답 실행 이력 조회(읽기 전용).
+import {
+  AUTO_RESPOND_AUDIT_ACTION,
+  parseAutoResponseRow,
+  type AutoRespondRecord,
+} from './services/autoRespond.ts';
 // [F07] 인증/인가 — 테넌트 ID는 검증된 세션에서만 도출한다.
 import {
   getBetterAuth,
@@ -3356,6 +3362,34 @@ ${capecCatalog}
     } catch (err) {
       console.error('[soar/executions] 조회 실패:', err);
       res.status(500).json({ error: 'SOAR 실행 이력을 불러오지 못했습니다.' });
+    }
+  });
+
+  // [P2 자율 응답 엔진] 사후 리뷰 큐 — GET /api/v1/agent/auto-responses
+  // 킬스위치/드라이런/예산 한도로 자동 실행(또는 의도 기록)된 내역을 노출한다.
+  // 읽기 전용 + 테넌트 스코프 강제 + 방어적 파싱(allowlist 밖 기록은 미노출).
+  // 인증은 /api/* 전역 requireAuth() 게이트가 커버한다(soar/executions와 동일 관행 —
+  // factory를 bare로 라우트에 넘기면 next()가 호출되지 않고 영구 무응답이 된다).
+  app.get('/api/v1/agent/auto-responses', async (req, res) => {
+    try {
+      const tenantId = tenantIdOf(req);
+      const limitRaw = Number(req.query.limit ?? 20);
+      const limit = Number.isFinite(limitRaw)
+        ? Math.max(1, Math.min(100, Math.floor(limitRaw)))
+        : 20;
+      const rows = await getPersistStore().loadAudit(tenantId, {
+        limit,
+        actionPrefix: AUTO_RESPOND_AUDIT_ACTION,
+      });
+      const autoResponses: AutoRespondRecord[] = [];
+      for (const row of rows) {
+        const parsed = parseAutoResponseRow(row);
+        if (parsed) autoResponses.push(parsed);
+      }
+      res.json({ autoResponses });
+    } catch (err) {
+      console.error('[agent/auto-responses] 조회 실패:', err);
+      res.status(500).json({ error: '자동 응답 이력을 불러오지 못했습니다.' });
     }
   });
 

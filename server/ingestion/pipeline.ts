@@ -29,6 +29,8 @@ import { computeIngestionEventScore } from '../../src/lib/riskScore.ts';
 import { getPersistStore } from '../db/persistStore.ts';
 // [P0 트리아지 에이전트] 읽기 전용 자동 트리아지 — 배치 영속화 후 비차단 후처리.
 import { runTriageForBatch, toTriageSourceEvent } from '../services/triageAgent.ts';
+// [P2 자율 응답 엔진] 복합 트리거 + 비파괴 액션 한정 자동 대응(킬스위치 기본 off).
+import { runAutoRespondForBatch, toAutoRespondCandidate } from '../services/autoRespond.ts';
 import {
   normalizeLine,
   type NormalizedSecurityEvent,
@@ -272,5 +274,16 @@ export async function handleIngestBatch(
     payloads.map(({ id, payload }) => toTriageSourceEvent(id, payload))
   ).catch((err: unknown) => {
     console.error('[triage-agent] 배치 트리아지 실패:', err);
+  });
+
+  // [P2 자율 응답 엔진] 복합 트리거 적중 배치 → 비파괴 액션 한정 자동 대응.
+  // 비차단(void+catch): 자동 응답 실패가 인제스트 응답/큐 소비를 죽이지 않는다.
+  // 킬스위치(기본 off)·드라이런(기본 on)·테넌트 예산/쿨다운은 엔진 내부에서 강제되며,
+  // 파괴적 액션은 허용목록 수준에서 배제된다(autoRespond.ts).
+  void runAutoRespondForBatch(
+    tenantId,
+    payloads.map(({ payload }) => toAutoRespondCandidate(payload))
+  ).catch((err: unknown) => {
+    console.error('[auto-respond] 배치 자동 응답 실패:', err);
   });
 }
