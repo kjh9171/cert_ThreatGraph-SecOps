@@ -209,7 +209,7 @@ async function main(): Promise<void> {
  * 프론트엔드 번들에 포함하지 않는다(메타데이터는 attackCatalogMeta.ts 사용).
  * 행 단위 설명은 위 생성 명령·스크립트 헤더 주석을 대신한다(데이터 파일 특성상 행 단위 주석 생략).
  */
-import type { OfficialTechnique, OfficialTactic } from '../../types/attackCatalog';
+import type { OfficialTechnique, OfficialTactic } from '../../types/attackCatalog.ts';
 
 /** 공식 전술 목록 (x-mitre-tactic 변환) */
 export const OFFICIAL_TACTICS: OfficialTactic[] = [
@@ -234,7 +234,7 @@ ${catalogLines.join('\n')}
  * 사용하므로 화면 버전과 데이터 versions이 항상 일치한다(F10 완료 조건).
  * 행 단위 설명은 attackCatalog.ts 헤더와 동일하므로 생략한다(데이터 파일 특성상).
  */
-import type { AttackCatalogMeta } from '../../types/attackCatalog';
+import type { AttackCatalogMeta } from '../../types/attackCatalog.ts';
 
 /** 버전 핀이 걸린 카탈로그 메타데이터 */
 export const ATTACK_CATALOG_META: AttackCatalogMeta = {

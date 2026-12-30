@@ -10,7 +10,7 @@
  * 프론트엔드 번들에 포함하지 않는다(메타데이터는 attackCatalogMeta.ts 사용).
  * 행 단위 설명은 위 생성 명령·스크립트 헤더 주석을 대신한다(데이터 파일 특성상 행 단위 주석 생략).
  */
-import type { OfficialTechnique, OfficialTactic } from '../../types/attackCatalog';
+import type { OfficialTechnique, OfficialTactic } from '../../types/attackCatalog.ts';
 
 /** 공식 전술 목록 (x-mitre-tactic 변환) */
 export const OFFICIAL_TACTICS: OfficialTactic[] = [
