@@ -49,6 +49,7 @@ import type {
   AuditLogEntry,
   CustomKnowledgeRecord,
   DetectionOverride,
+  IngestStatusResponse,
   LabelStatus,
   LogCollectionBatch,
   LogCollectorConfig,
@@ -403,6 +404,8 @@ export default function App() {
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   // [Phase 1] 6단계 파이프라인 상태 + SOAR 실행 이력 + 승인 모달 상태.
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatusResponse | null>(null);
+  // [Ingest Pipeline] 웹훅 인제스트 버퍼/포맷 통계 — 조회 실패 시 위젯이 페일 세이프(null).
+  const [ingestStatus, setIngestStatus] = useState<IngestStatusResponse | null>(null);
   const [soarExecutions, setSoarExecutions] = useState<SoarExecutionRecord[]>([]);
   const [soarDataLoading, setSoarDataLoading] = useState(false);
   const [soarApproval, setSoarApproval] = useState<CopilotRecommendation | null>(null);
@@ -705,12 +708,21 @@ export default function App() {
     if (DEMO_MODE) return;
     setSoarDataLoading(true);
     try {
-      const [status, executions] = await Promise.all([
+      const [status, executions, ingest] = await Promise.all([
         secopsFetch<PipelineStatusResponse>('/api/v1/pipeline/status', {}, { timeoutMs: 10_000 }),
         fetchSoarExecutions(20),
+        // [Ingest Pipeline] 인제스트 상태는 병렬 조회 — 실패해도 인제스트 위젯만
+        // 페일 세이프(null)로 degrade되고 파이프라인 상태 표시는 막지 않는다.
+        secopsFetch<IngestStatusResponse>('/api/v1/ingest/status', {}, { timeoutMs: 10_000 }).catch(
+          (err: unknown) => {
+            console.error('[Ingest Pipeline] 인제스트 상태 조회 실패:', err);
+            return null;
+          }
+        ),
       ]);
       setPipelineStatus(status);
       setSoarExecutions(executions);
+      setIngestStatus(ingest);
     } catch (err) {
       console.error('[Phase 1] 파이프라인 상태 조회 실패:', err);
     } finally {
@@ -1884,6 +1896,7 @@ export default function App() {
               range={globalRange}
               rangeLabel={RANGE_LABEL[globalRange]}
               pipelineStatus={effectivePipelineStatus}
+              ingestStatus={ingestStatus}
               simulationActive={simulationActive}
               sampleStats={sampleStats}
               onToggleCollector={(id, enabled) => { setCollectors((prev) => prev.map((c) => (c.id === id ? { ...c, enabled } : c))); notify(enabled ? '수집기를 재개했습니다.' : '수집기를 일시정지했습니다.'); }}

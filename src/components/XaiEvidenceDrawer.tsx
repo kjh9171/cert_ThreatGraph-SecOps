@@ -7,11 +7,34 @@
 import React, { useEffect } from 'react';
 import { BrainCircuit, CheckCircle2, Copy, ListChecks, ShieldAlert, X } from 'lucide-react';
 import type { RiskExplanation } from '../lib/riskExplainer';
+import type { AnomalyMetricKind, LlmVerdictKind, ThreatLevel } from '../types/security';
 import { familyLabel } from '../lib/riskExplainer';
 import { RISK_LEVEL_META, resolveRiskLevel } from '../lib/riskScore';
 import { formatTimestamp } from '../lib/eventEnrichment';
 import { ATTACK_TACTICS, ATTACK_TECHNIQUES } from '../data/knowledgeBase';
 import { SafePayloadViewer } from './SafePayloadViewer';
+
+/** [Ingest Pipeline] 하이브리드 위협 등급 배지 스타일 */
+const HYBRID_LEVEL_CLASS: Record<ThreatLevel, string> = {
+  SAFE: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
+  CAUTION: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
+  WARNING: 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300',
+  CRITICAL: 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300',
+};
+
+/** [Ingest Pipeline] 이상도 지표 라벨 — 서버 AnomalyMetricKind 미러 */
+const ANOMALY_METRIC_LABEL: Record<AnomalyMetricKind, string> = {
+  request_rate: '시간당 요청율',
+  endpoint_entropy: '엔드포인트 엔트로피',
+  payload_length: '페이로드 길이',
+};
+
+/** [Ingest Pipeline] LLM 리뷰 판정 라벨 */
+const LLM_VERDICT_LABEL: Record<LlmVerdictKind, string> = {
+  malicious: '악성',
+  suspicious: '의심',
+  benign: '무해',
+};
 
 interface XaiEvidenceDrawerProps {
   open: boolean;
@@ -295,6 +318,133 @@ export const XaiEvidenceDrawer: React.FC<XaiEvidenceDrawerProps> = ({
               </section>
             );
           })()}
+
+          {/* [Ingest Pipeline] 하이브리드 탐지 점수 분해 — 결정론적 규칙 60% + AI 이상도 40% */}
+          {explanation.hybrid ? (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  하이브리드 탐지 점수 (Hybrid Detection)
+                </h4>
+                <span
+                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold ${HYBRID_LEVEL_CLASS[explanation.hybrid.level]}`}
+                >
+                  {explanation.hybrid.level} · {explanation.hybrid.score}점
+                </span>
+              </div>
+
+              <div className="space-y-2.5 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-800">
+                <MiniBar
+                  label={`결정론적 규칙 (가중치 ${Math.round(explanation.hybrid.deterministicWeight * 100)}%)`}
+                  ratio={explanation.hybrid.ruleScore}
+                  valueText={`${(explanation.hybrid.ruleScore * 100).toFixed(0)}% → 기여 ${(
+                    explanation.hybrid.ruleScore * explanation.hybrid.deterministicWeight * 100
+                  ).toFixed(1)}점`}
+                  barClass="bg-blue-500 dark:bg-blue-400"
+                />
+                <MiniBar
+                  label={`AI 이상도 (가중치 ${Math.round(explanation.hybrid.anomalyWeight * 100)}%)`}
+                  ratio={explanation.hybrid.anomalyScore}
+                  valueText={`${(explanation.hybrid.anomalyScore * 100).toFixed(0)}% → 기여 ${(
+                    explanation.hybrid.anomalyScore * explanation.hybrid.anomalyWeight * 100
+                  ).toFixed(1)}점`}
+                  barClass="bg-violet-500 dark:bg-violet-400"
+                />
+                <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    combined = 0.6×rule + 0.4×anomaly
+                  </span>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {(explanation.hybrid.combinedScore * 100).toFixed(1)} / 100
+                  </span>
+                </div>
+              </div>
+
+              {explanation.hybrid.matchedRules.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                    적중 규칙 {explanation.hybrid.matchedRules.length}건 (결정론적 엔진)
+                  </div>
+                  {explanation.hybrid.matchedRules.map((rule) => (
+                    <div
+                      key={rule.ruleId}
+                      className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          {rule.ruleNameKo}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {rule.ruleId} · {(rule.score * 100).toFixed(0)}%
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1 font-mono text-[10px]">
+                        <span className="rounded border border-slate-200 px-1 py-0.5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                          {rule.attackId}
+                        </span>
+                        <span className="rounded border border-slate-200 px-1 py-0.5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                          {rule.tacticId}
+                        </span>
+                        <span className="rounded border border-slate-200 px-1 py-0.5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                          {rule.capecId}
+                        </span>
+                        <span className="rounded border border-slate-200 px-1 py-0.5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                          {rule.cweId}
+                        </span>
+                      </div>
+                      <p
+                        className="mt-1.5 truncate font-mono text-[10px] text-slate-400 dark:text-slate-500"
+                        title={rule.evidence}
+                      >
+                        근거: {rule.evidence}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {explanation.hybrid.anomalyReasons.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                    이상도 발화 근거 {explanation.hybrid.anomalyReasons.length}건 (AI 엔진)
+                  </div>
+                  {explanation.hybrid.anomalyReasons.map((reason, index) => (
+                    <div
+                      key={`${reason.metric}-${index}`}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 dark:border-slate-800"
+                    >
+                      <span className="font-mono text-[10px] font-semibold text-violet-600 dark:text-violet-400">
+                        {ANOMALY_METRIC_LABEL[reason.metric] ?? reason.metric}
+                      </span>
+                      <span className="ml-2 text-[11px] text-slate-600 dark:text-slate-300">
+                        {reason.textKo}
+                      </span>
+                      <span className="ml-1 font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                        ({reason.value.toFixed(2)} / 임계 {reason.threshold.toFixed(2)})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {explanation.hybrid.llmReview ? (
+                <div className="rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2 dark:border-violet-800 dark:bg-violet-950/30">
+                  <div className="flex items-center gap-1.5">
+                    <BrainCircuit className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                    <span className="text-xs font-semibold text-violet-800 dark:text-violet-200">
+                      LLM 리뷰: {LLM_VERDICT_LABEL[explanation.hybrid.llmReview.verdict]}
+                    </span>
+                    <span className="ml-auto font-mono text-[11px] tabular-nums text-violet-600 dark:text-violet-400">
+                      {(explanation.hybrid.llmReview.confidence * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-violet-700 dark:text-violet-300">
+                    {explanation.hybrid.llmReview.reasonKo}
+                  </p>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
 
           {/* 점수 분해 */}
           <section className="space-y-1.5">

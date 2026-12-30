@@ -70,6 +70,8 @@ import {
   type UserRole,
 } from './auth.ts';
 import { requireAuth, requireRole, tenantIdOf, resolveRequestSession } from './authMiddleware.ts';
+// [Step 1] 인제스트 파이프라인 — 웹훅 라우터 + Redis/인메모리 큐 + 탐지 컨슈머.
+import { mountIngestion } from './ingestion/ingestRouter.ts';
 import { toNodeHandler } from 'better-auth/node';
 // [Phase 1] SOAR 실행 타깃 검증 — IP/CIDR 파싱은 node:net의 isIP만 사용(정규식 재발명 금지).
 import { isIP } from 'node:net';
@@ -966,6 +968,12 @@ export function createApiApp(): Express {
   }
 
   app.use('/api', async (req, res, next) => {
+    // [Step 1] 인제스트 웹훅은 전용 키별 rate limiter(ingestRouter)가 대체한다 —
+    // IP 기반 일반 limiter가 외부 장비 트래픽을 오제한 것을 막기 위해 건너뛴다.
+    if (req.path === '/v1/ingest/webhook' || req.path.startsWith('/v1/ingest/webhook/')) {
+      next();
+      return;
+    }
     const forwarded = req.headers['x-forwarded-for'];
     const forwardedIp = Array.isArray(forwarded) ? forwarded[0] : forwarded;
     const clientIp = forwardedIp?.split(',')[0]?.trim() || req.ip || 'unknown';
@@ -1068,6 +1076,11 @@ export function createApiApp(): Express {
   // [F07] 전역 인증 게이트 — 공개 경로(헬스체크/인증/문의) 외 모든 /api는
   // 세션 검증 후 req.auth를 주입한다. 실패 시 401.
   app.use('/api', requireAuth());
+
+  // [Step 1] 에이전트리스 로그 인제스트 — 웹훅(X-API-Key 인증, 공개 경로)과
+  // 상태 API(requireAuth 통과, tenantIdOf로 테넌트 스코프). 컨슈머 루프는
+  // mountIngestion 내부에서 멱등하게 시작된다.
+  mountIngestion(app);
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });

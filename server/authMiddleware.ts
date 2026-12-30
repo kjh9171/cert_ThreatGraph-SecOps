@@ -32,6 +32,9 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
   '/api/auth/',
   '/api/contact',
   '/api/public/',
+  // [Step 1] 에이전트리스 로그 인제스트 웹훅 — 세션 인증 대신 X-API-Key(SHA-256 해시
+  // 맵 역조회) + 키별 rate limit(ingestRouter)으로 보호된다.
+  '/api/v1/ingest/webhook',
 ];
 
 export function isPublicApiPath(path: string): boolean {

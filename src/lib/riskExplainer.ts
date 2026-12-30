@@ -11,7 +11,13 @@
  */
 // [G7] 서버(server/app.ts v1 API)에서도 reachable하다 — Vercel 서버리스 ESM
 // 해석 요건상 상대 import는 .ts 확장을 명시해야 한다(P6 감사 테스트 참조).
-import type { EnrichedSecurityEvent } from '../types/security.ts';
+import type {
+  AnomalyReasonInfo,
+  DetectionRuleMatchInfo,
+  EnrichedSecurityEvent,
+  LlmReviewInfo,
+  ThreatLevel,
+} from '../types/security.ts';
 import {
   computeEventRisk,
   resolveRiskLevel,
@@ -223,6 +229,75 @@ export function extractKeywords(payload: string, confidence: number): KeywordAtt
   return kept.sort((a, b) => a.start - b.start);
 }
 
+/**
+ * [Ingest Pipeline] 하이브리드 가중치 고정값 — server/detection/hybridScorer.ts의
+ * DETERMINISTIC_WEIGHT/ANOMALY_WEIGHT(Step 3 스펙)를 미러한다.
+ */
+const HYBRID_DETERMINISTIC_WEIGHT = 0.6;
+const HYBRID_ANOMALY_WEIGHT = 0.4;
+
+/** 하이브리드 탐지 점수 분해 — 웹훅 인제스트 이벤트 전용 XAI 데이터 */
+export interface HybridScoreDecomposition {
+  /** 결정론적 규칙 점수 0~1 */
+  ruleScore: number;
+  /** AI 이상도 점수 0~1 (LLM malicious 보정 포함) */
+  anomalyScore: number;
+  /** 결합 점수 0~1 */
+  combinedScore: number;
+  /** 0~100 정수 */
+  score: number;
+  /** 위협 등급(SAFE <25 / CAUTION <55 / WARNING <80 / CRITICAL ≥80) */
+  level: ThreatLevel;
+  /** 결정론적 가중치(0.6) */
+  deterministicWeight: number;
+  /** 이상도 가중치(0.4) */
+  anomalyWeight: number;
+  /** 적중 규칙 목록 */
+  matchedRules: DetectionRuleMatchInfo[];
+  /** 이상도 발화 근거 목록 */
+  anomalyReasons: AnomalyReasonInfo[];
+  /** 조건부 LLM 리뷰(미호출/실패 시 null) */
+  llmReview: LlmReviewInfo | null;
+}
+
+/**
+ * 인제스트 이벤트 메타데이터에서 하이브리드 점수 분해를 조립한다.
+ * 인제스트 이벤트가 아니면(threatLevel/ruleScore/anomalyScore 없음) undefined를
+ * 반환한다 — XAI 드로어는 해당 섹션을 렌더링하지 않고 기존 분해만 표시한다.
+ */
+function buildHybridDecomposition(
+  event: EnrichedSecurityEvent
+): HybridScoreDecomposition | undefined {
+  if (
+    event.threatLevel === undefined ||
+    event.ruleScore === undefined ||
+    event.anomalyScore === undefined
+  ) {
+    return undefined;
+  }
+  const combinedScore =
+    event.combinedScore ??
+    Math.max(
+      0,
+      Math.min(
+        1,
+        HYBRID_DETERMINISTIC_WEIGHT * event.ruleScore + HYBRID_ANOMALY_WEIGHT * event.anomalyScore
+      )
+    );
+  return {
+    ruleScore: event.ruleScore,
+    anomalyScore: event.anomalyScore,
+    combinedScore,
+    score: Math.round(combinedScore * 100),
+    level: event.threatLevel,
+    deterministicWeight: HYBRID_DETERMINISTIC_WEIGHT,
+    anomalyWeight: HYBRID_ANOMALY_WEIGHT,
+    matchedRules: event.matchedRules ?? [],
+    anomalyReasons: event.anomalyReasons ?? [],
+    llmReview: event.llmReview ?? null,
+  };
+}
+
 export interface RiskExplanation {
   eventId: string;
   attackType: string;
@@ -244,6 +319,12 @@ export interface RiskExplanation {
    */
   llmVerdict: string;
   breakdown: EventRiskBreakdown;
+  /**
+   * [Ingest Pipeline] 하이브리드 탐지 점수 분해 — 웹훅 인제스트 이벤트에만 존재.
+   * 결정론적 규칙(가중치 60%) + AI 이상도(가중치 40%) 결합 점수와 적중 근거다.
+   * 시드/기존 수집 이벤트는 서버가 메타데이터를 주입하지 않으므로 undefined다.
+   */
+  hybrid?: HybridScoreDecomposition;
   /** XSS 안전 렌더링용 원본(마스크드) 페이로드 */
   payload: string;
   highlights: KeywordAttribution[];
@@ -414,6 +495,7 @@ export function buildRiskExplanation(
     summaryText,
     llmVerdict: buildLlmVerdict(breakdown, family, highlights.length, topTokens),
     breakdown,
+    hybrid: buildHybridDecomposition(event),
     payload: event.rawLogMasked,
     highlights,
     charts: {

@@ -161,6 +161,67 @@ export interface AnalyzedEvent {
   suppressionReason?: string;
   killChainId?: string;
   reasoningKo: string;
+  // [Ingest Pipeline] 웹훅 인제스트 이벤트의 탐지 메타데이터 — 인제스트 이벤트에만
+  // 값이 있고(서버가 영속화 시 주입), 기존 수집/시드 이벤트는 undefined다.
+  format?: LogFormat;
+  parseStatus?: ParseStatus;
+  templateId?: string;
+  templatePattern?: string;
+  /** 결정론적 규칙 점수 0~1 */
+  ruleScore?: number;
+  /** AI 이상도 점수 0~1 (LLM malicious 보정 포함) */
+  anomalyScore?: number;
+  /** 결합 점수 0~1 (0.6×rule + 0.4×anomaly) */
+  combinedScore?: number;
+  threatLevel?: ThreatLevel;
+  matchedRules?: DetectionRuleMatchInfo[];
+  anomalyReasons?: AnomalyReasonInfo[];
+  llmReview?: LlmReviewInfo | null;
+}
+
+// ---------------------------------------------------------------------------
+// [Ingest Pipeline] 하이브리드 탐지 메타데이터 — 서버(server/detection/*) 형태를
+// 미러한다. 웹훅 인제스트 시 영속화되어 XAI 드로어·감사 로그에서 재사용된다.
+// ---------------------------------------------------------------------------
+
+export type ThreatLevel = 'SAFE' | 'CAUTION' | 'WARNING' | 'CRITICAL';
+
+export type ParseStatus = 'FULL' | 'PARTIAL';
+
+/** 결정론적 규칙 적중 — server/detection/deterministicEngine.ts DetectionRuleMatch 미러 */
+export interface DetectionRuleMatchInfo {
+  ruleId: string;
+  ruleNameKo: string;
+  attackId: string;
+  tacticId: string;
+  capecId: string;
+  cweId: string;
+  /** 규칙별 확신도 0~1 */
+  score: number;
+  /** 적중 근거 — 원문에서 잘라낸 최대 160자(PII 마스킹 완료) */
+  evidence: string;
+}
+
+export type AnomalyMetricKind = 'request_rate' | 'endpoint_entropy' | 'payload_length';
+
+/** 이상도 발화 근거 — server/detection/aiAnomalyEngine.ts AnomalyReason 미러 */
+export interface AnomalyReasonInfo {
+  metric: AnomalyMetricKind;
+  /** 관측값 (z-score 또는 distinct 엔드포인트 수) */
+  value: number;
+  /** 발화 임계값 */
+  threshold: number;
+  textKo: string;
+}
+
+export type LlmVerdictKind = 'malicious' | 'suspicious' | 'benign';
+
+/** 조건부 LLM 리뷰 결과 — server/detection/aiAnomalyEngine.ts LlmReview 미러 */
+export interface LlmReviewInfo {
+  verdict: LlmVerdictKind;
+  confidence: number;
+  reasonKo: string;
+  generatedAt: string;
 }
 
 export interface LogCollectionBatch {
@@ -296,6 +357,18 @@ export interface EnrichedSecurityEvent {
   riskScore: number;
   rawLogMasked: string;
   reasoningKo: string;
+  // [Ingest Pipeline] 하이브리드 탐지 메타데이터 passthrough — 웹훅 인제스트 이벤트에만 존재.
+  format?: LogFormat;
+  parseStatus?: ParseStatus;
+  templateId?: string;
+  templatePattern?: string;
+  ruleScore?: number;
+  anomalyScore?: number;
+  combinedScore?: number;
+  threatLevel?: ThreatLevel;
+  matchedRules?: DetectionRuleMatchInfo[];
+  anomalyReasons?: AnomalyReasonInfo[];
+  llmReview?: LlmReviewInfo | null;
 }
 
 export interface CustomKnowledgeRecord {
@@ -613,4 +686,36 @@ export interface PipelineStatusResponse {
   soar: { total: number; last24h: number };
   analysis: PipelineAnalysisStatus;
   storageKind: 'postgres' | 'file';
+}
+
+// ---------------------------------------------------------------------------
+// [Ingest Pipeline] 인제스트 버퍼/포맷 통계 (GET /api/v1/ingest/status)
+// ---------------------------------------------------------------------------
+
+/** 큐 버퍼 진단 — server/ingestion/queueAdapter.ts QueueDiagnostics의 HTTP 응답 미러 */
+export interface IngestQueueStatus {
+  backend: 'memory' | 'redis';
+  /** 현재 미처리 메시지 수(큐 깊이) */
+  depth: number;
+  enqueued: number;
+  consumed: number;
+  dropped: number;
+  errors: number;
+  /** 최근 60초 소비율 (events/sec) */
+  eps: number;
+  redisConnected: boolean;
+}
+
+/** 포맷별 감지/파싱 통계 (테넌트 스코프) */
+export interface IngestFormatStat {
+  format: LogFormat;
+  total: number;
+  full: number;
+  partial: number;
+}
+
+/** GET /api/v1/ingest/status 응답 — 큐 진단은 전역 값, 포맷 통계는 세션 테넌트 스코프 */
+export interface IngestStatusResponse {
+  queue: IngestQueueStatus;
+  formats: IngestFormatStat[];
 }

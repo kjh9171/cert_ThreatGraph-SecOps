@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Eye, FlaskConical, Pause, Play, Save, X } from 'lucide-react';
 import type {
   EnrichedSecurityEvent,
+  IngestStatusResponse,
   LogCollectorConfig,
   LogFormat,
   PipelineStatusResponse,
@@ -26,6 +27,8 @@ interface Props {
   rangeLabel: string;
   /** 서버 파이프라인 상태(프로덕션 API 또는 데모 합성) — 없으면 상태 카드가 빈 안내를 표시 */
   pipelineStatus?: PipelineStatusResponse | null;
+  /** [Ingest Pipeline] 웹훅 인제스트 버퍼/포맷 통계 서버 상태 — 없으면 빈 안내를 표시 */
+  ingestStatus?: IngestStatusResponse | null;
   /** [운영 시뮬레이션] 실시간 샘플 스트림 카드 표시 여부 + 포맷별 수신 현황 */
   simulationActive?: boolean;
   sampleStats?: Record<string, { received: number; total: number }> | null;
@@ -107,6 +110,7 @@ export const IngestionStatusView: React.FC<Props> = ({
   range,
   rangeLabel,
   pipelineStatus = null,
+  ingestStatus = null,
   simulationActive = false,
   sampleStats = null,
   onToggleCollector,
@@ -209,6 +213,91 @@ export const IngestionStatusView: React.FC<Props> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+      </Card>
+
+      {/* [Ingest Pipeline] 웹훅 인제스트 버퍼 진단 + 포맷별 감지/파싱 통계 */}
+      <Card
+        title="인제스트 버퍼 & 포맷 감지 통계 (Webhook)"
+        desc={
+          ingestStatus
+            ? `백엔드 ${ingestStatus.queue.backend === 'redis' ? 'Redis Stream' : '인메모리 큐'} · 누적 소비 ${ingestStatus.queue.consumed}건 · 오류 ${ingestStatus.queue.errors}건`
+            : '서버 인제스트 상태 (GET /api/v1/ingest/status)'
+        }
+      >
+        {ingestStatus === null ? (
+          <EmptyState message="인제스트 상태를 불러오지 못했습니다. 로그인 상태와 서버 연결을 확인하세요." />
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded border border-slate-200 px-2 py-1 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    ingestStatus.queue.backend === 'redis'
+                      ? ingestStatus.queue.redisConnected
+                        ? 'bg-emerald-500'
+                        : 'bg-amber-500'
+                      : 'bg-blue-500'
+                  }`}
+                  aria-hidden="true"
+                />
+                {ingestStatus.queue.backend === 'redis' ? 'Redis Stream' : '인메모리 큐'}
+              </span>
+              {(
+                [
+                  ['큐 깊이', ingestStatus.queue.depth],
+                  ['EPS(60s)', ingestStatus.queue.eps],
+                  ['소비', ingestStatus.queue.consumed],
+                  ['적재', ingestStatus.queue.enqueued],
+                  ['폐기', ingestStatus.queue.dropped],
+                  ['오류', ingestStatus.queue.errors],
+                ] as const
+              ).map(([label, value]) => (
+                <span
+                  key={label}
+                  className="rounded border border-slate-200 px-2 py-1 font-mono text-[11px] tabular-nums text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                >
+                  {label} <b className="text-slate-900 dark:text-slate-100">{value}</b>
+                </span>
+              ))}
+            </div>
+            {ingestStatus.formats.length === 0 ? (
+              <EmptyState message="아직 포맷 감지 통계가 없습니다. 웹훅 인제스트가 발생하면 포맷별 통계가 여기에 표시됩니다." />
+            ) : (
+              <div className="space-y-1.5">
+                {ingestStatus.formats.map((stat) => {
+                  const fullPct = stat.total > 0 ? Math.round((stat.full / stat.total) * 100) : 0;
+                  return (
+                    <div
+                      key={stat.format}
+                      className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800"
+                    >
+                      <span className="w-16 font-mono text-xs font-semibold uppercase text-slate-700 dark:text-slate-200">
+                        {stat.format}
+                      </span>
+                      <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                        총 {stat.total}건
+                      </span>
+                      <span className="font-mono text-xs tabular-nums text-emerald-600 dark:text-emerald-400">
+                        FULL {stat.full}
+                      </span>
+                      <span className="font-mono text-xs tabular-nums text-amber-600 dark:text-amber-400">
+                        PARTIAL {stat.partial}
+                      </span>
+                      <div className="ml-auto flex w-40 items-center gap-2">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${fullPct}%` }} />
+                        </div>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {fullPct}%
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </Card>

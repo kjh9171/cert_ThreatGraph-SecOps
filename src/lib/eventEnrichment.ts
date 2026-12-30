@@ -95,6 +95,19 @@ export function toEnrichedEvent(
     riskScore: Number((event.baseSeverityScore * assetWeight).toFixed(1)),
     rawLogMasked: maskSensitive(event.rawLog),
     reasoningKo: event.reasoningKo,
+    // [Ingest Pipeline] 하이브리드 탐지 메타데이터 passthrough(웹훅 인제스트 이벤트 전용).
+    // 시드/기존 수집 이벤트는 서버가 이 필드를 주입하지 않으므로 undefined로 남는다.
+    format: event.format,
+    parseStatus: event.parseStatus,
+    templateId: event.templateId,
+    templatePattern: event.templatePattern,
+    ruleScore: event.ruleScore,
+    anomalyScore: event.anomalyScore,
+    combinedScore: event.combinedScore,
+    threatLevel: event.threatLevel,
+    matchedRules: event.matchedRules,
+    anomalyReasons: event.anomalyReasons,
+    llmReview: event.llmReview,
   };
 }
 
